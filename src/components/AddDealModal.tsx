@@ -62,6 +62,11 @@ import {
   formatFileSize,
 } from '@/services/anexos'
 import { getEtapaNome, isWonStage } from '@/lib/relationshipStatus'
+import {
+  registrarEventoHistorico,
+  textoMudancaEtapa,
+  textoMudancaStatus,
+} from '@/lib/historicoEventos'
 import { extrairCidadeEstado, ESTADOS_BRASIL } from '@/lib/geoUtils'
 import { GeoSelector } from './GeoSelector'
 
@@ -1331,6 +1336,41 @@ export const AddDealModal: React.FC<AddDealModalProps> = ({
 
         // Atualiza negócio existente enviando APENAS campos que existem na collection oportunidades
         await pb.collection('oportunidades').update(dealId, dealPayload)
+
+        // Histórico: registra mudança de etapa/status quando a edição altera o funil/etapa
+        // (best effort — registrarEventoHistorico nunca lança).
+        const etapaEditMudou = etapaIdMudou || etapaNomeMudou || etapaOriginalNaoTinhaValor
+        if (etapaEditMudou) {
+          const alvo = {
+            marcaId: activeMarcaId || null,
+            oportunidadeId: dealId,
+            pessoaId: finalPessoaId || selectedPersonId || null,
+            organizacaoId: finalOrgId || selectedOrgId || null,
+          }
+          const nomeOrigemEdicao = initialEtapaNome || 'Sem etapa'
+          await registrarEventoHistorico({
+            ...alvo,
+            tipo_evento: 'mudanca_etapa',
+            conteudo: textoMudancaEtapa(nomeOrigemEdicao, resolvedEtapaAtual),
+          })
+          const statusEditMudou =
+            Boolean(initialValues?.is_won) !== Boolean(resolvedIsWon) ||
+            Boolean(initialValues?.is_lost) !== Boolean(resolvedIsLost)
+          if (statusEditMudou) {
+            await registrarEventoHistorico({
+              ...alvo,
+              tipo_evento: 'mudanca_status',
+              conteudo: textoMudancaStatus(
+                {
+                  is_won: initialValues?.is_won ?? false,
+                  is_lost: initialValues?.is_lost ?? false,
+                  nome: nomeOrigemEdicao,
+                },
+                { is_won: resolvedIsWon, is_lost: resolvedIsLost, nome: resolvedEtapaAtual },
+              ),
+            })
+          }
+        }
 
         // No modo edição NÃO cria atividade nova indiscriminadamente:
         // Busca atividade pendente existente vinculada à oportunidade e faz update; create somente se não existir.

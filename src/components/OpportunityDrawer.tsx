@@ -53,12 +53,7 @@ import { toast } from '@/hooks/use-toast'
 import { AddDealModal } from '@/components/AddDealModal'
 import { EmailComposerModal, type EmailComposerTarget } from '@/components/EmailComposerModal'
 import { HistoricoTimeline } from '@/components/HistoricoTimeline'
-import {
-  registrarEventoHistorico,
-  textoMudancaEtapa,
-  textoMudancaStatus,
-  type HistoricoEventTarget,
-} from '@/lib/historicoEventos'
+import { registrarEventoHistorico, type HistoricoEventTarget } from '@/lib/historicoEventos'
 import { useEnviarEmailFlow, MSG_SEM_EMAIL } from '@/hooks/useEnviarEmailFlow.tsx'
 import type { AnexoOportunidade } from '@/types'
 import {
