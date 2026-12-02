@@ -585,7 +585,7 @@ export default function Pipelines() {
         if (fPadrao) resolvedFunil = fPadrao.id
       }
 
-      await pb.collection('oportunidades').create({
+      const novaOpp = await pb.collection('oportunidades').create<Oportunidade>({
         marca_id: marcaId,
         funil_id: resolvedFunil || null,
         titulo: newTitulo.trim() || 'Novo negócio',
@@ -600,6 +600,19 @@ export default function Pipelines() {
             ? extractPureDate(newFollowUpData.trim())
             : null,
         proxima_acao_descricao: newFollowUpDesc,
+      })
+
+      // Histórico: criação via rotina interna do Kanban — best effort
+      // (registrarEventoHistorico nunca lança).
+      await registrarEventoHistorico({
+        marcaId: marcaId || null,
+        oportunidadeId: novaOpp?.id || null,
+        pessoaId: b2cFinal || null,
+        organizacaoId: b2bFinal || null,
+        tipo_evento: 'negocio_criado',
+        conteudo: `Negócio criado via Kanban: "${newTitulo.trim() || 'Novo negócio'}" (etapa "${newEtapa || 'Lead Recebido'}")`,
+        etapaDestinoNome: newEtapa || 'Lead Recebido',
+        funilId: resolvedFunil || null,
       })
 
       toast({

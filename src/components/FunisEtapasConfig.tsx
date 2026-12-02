@@ -50,6 +50,7 @@ import {
   Info,
 } from 'lucide-react'
 import { toast } from '@/hooks/use-toast'
+import { registrarEventoHistorico } from '@/lib/historicoEventos'
 import { cn } from '@/lib/utils'
 
 interface FunisEtapasConfigProps {
@@ -377,11 +378,32 @@ export function FunisEtapasConfig({ isAdmin }: FunisEtapasConfigProps) {
             updatePayload.etapa_id = destEtapaId
           }
           await pb.collection('oportunidades').update(op.id, updatePayload)
+
+          // Histórico: cada negócio afetado recebe evento citando a etapa original
+          // (excluída) e o destino (best effort — registrarEventoHistorico nunca lança).
+          await registrarEventoHistorico({
+            marcaId: editingFunil.marca_id,
+            oportunidadeId: op.id,
+            funilId: editingFunil.id,
+            tipo_evento: 'negocio_remanejado',
+            conteudo: `Negócio remanejado da etapa "${stageToDelete.nome}" (excluída) para "${destinationStageName}"`,
+            etapaOrigemNome: stageToDelete.nome,
+            etapaDestinoNome: destinationStageName,
+          })
         }
 
         toast({
           title: `${opps.length} negócio(s) remanejado(s)`,
           description: `Negócios movidos para "${destinationStageName}" com sucesso.`,
+        })
+
+        // Histórico: evento de exclusão da etapa, vinculado ao funil/marca
+        await registrarEventoHistorico({
+          marcaId: editingFunil.marca_id,
+          funilId: editingFunil.id,
+          tipo_evento: 'etapa_excluida',
+          conteudo: `Etapa excluída: "${stageToDelete.nome}"`,
+          etapaOrigemNome: stageToDelete.nome,
         })
       }
 
@@ -495,6 +517,18 @@ export function FunisEtapasConfig({ isAdmin }: FunisEtapasConfigProps) {
                   is_won: Boolean(item.is_won),
                   is_lost: Boolean(item.is_lost),
                 })
+
+                // Histórico: negócio da etapa renomeada recebe evento com nome
+                // antigo e novo (best effort — nunca lança).
+                await registrarEventoHistorico({
+                  marcaId: editingFunil.marca_id,
+                  oportunidadeId: op.id,
+                  funilId: editingFunil.id,
+                  tipo_evento: 'etapa_renomeada',
+                  conteudo: `Etapa renomeada: "${nomeAntigo}" → "${item.nome}"`,
+                  etapaOrigemNome: nomeAntigo,
+                  etapaDestinoNome: item.nome,
+                })
               }
             } catch (propErr) {
               console.warn('Aviso ao propagar renomeação de etapa para oportunidades:', propErr)
@@ -511,6 +545,15 @@ export function FunisEtapasConfig({ isAdmin }: FunisEtapasConfigProps) {
             is_lost: Boolean(item.is_lost),
           })
           recordId = createdRecord.id
+
+          // Histórico: etapa criada no funil (best effort — nunca lança).
+          await registrarEventoHistorico({
+            marcaId: editingFunil.marca_id,
+            funilId: editingFunil.id,
+            tipo_evento: 'etapa_criada',
+            conteudo: `Etapa criada: "${item.nome}" (funil "${editingFunil.nome_funil}")`,
+            etapaDestinoNome: item.nome,
+          })
         }
 
         syncedEtapas.push({
@@ -607,6 +650,14 @@ export function FunisEtapasConfig({ isAdmin }: FunisEtapasConfigProps) {
             valor_referencia: item.valor_referencia,
             is_won: item.is_won,
             is_lost: item.is_lost,
+          })
+          // Histórico: etapa criada no novo funil (best effort)
+          await registrarEventoHistorico({
+            marcaId: marcaId,
+            funilId: newRec.id,
+            tipo_evento: 'etapa_criada',
+            conteudo: `Etapa criada: "${item.nome}" (funil "${trimmed}")`,
+            etapaDestinoNome: item.nome,
           })
         } catch (e) {
           console.warn('Aviso ao criar etapa padrão:', e)

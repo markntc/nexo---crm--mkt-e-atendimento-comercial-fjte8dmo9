@@ -31,6 +31,7 @@ import {
   extractPureDate,
 } from '@/lib/formatters'
 import { getEtapaNome } from '@/lib/relationshipStatus'
+import { registrarEventoHistorico } from '@/lib/historicoEventos'
 import type { Funil, Organizacao, Pessoa, Oportunidade } from '@/types'
 import { AddDealModal } from '@/components/AddDealModal'
 
@@ -263,7 +264,7 @@ export function QuickActionModal({ type, onClose, onSuccess }: QuickActionModalP
           }
         }
 
-        await pb.collection('oportunidades').create({
+        const novaOpp = await pb.collection('oportunidades').create<Oportunidade>({
           marca_id: marcaId,
           funil_id: resolvedFunil || null,
           titulo: negTitulo.trim() || 'Novo negócio',
@@ -277,6 +278,20 @@ export function QuickActionModal({ type, onClose, onSuccess }: QuickActionModalP
             negProxData && negProxData.trim() ? extractPureDate(negProxData.trim()) : null,
           proxima_acao_descricao: negProxDesc.trim() || null,
         })
+
+        // Histórico: criação via rotina interna (Ação Rápida) — best effort
+        // (registrarEventoHistorico nunca lança).
+        await registrarEventoHistorico({
+          marcaId: marcaId,
+          oportunidadeId: novaOpp?.id || null,
+          pessoaId: negPessoaId || null,
+          organizacaoId: negOrgId || null,
+          tipo_evento: 'negocio_criado',
+          conteudo: `Negócio criado via Ação Rápida: "${negTitulo.trim() || 'Novo negócio'}" (etapa "${negEtapa || 'Lead Recebido'}")`,
+          etapaDestinoNome: negEtapa || 'Lead Recebido',
+          funilId: resolvedFunil || null,
+        })
+
         toast({
           title: 'Negócio criado com sucesso',
           description: 'Oportunidade inserida na esteira de vendas.',
