@@ -57,10 +57,13 @@ export interface EventoHistorico {
   tipo_evento: TipoEventoHistorico
   conteudo?: string
   created: string
+  email_message_id?: string
   email_direcao?: EmailDirecao
   email_de?: string
   email_para?: string
   email_assunto?: string
+  /** ISO 8601 — data de envio/recebimento no provedor (campo email_data). */
+  email_data?: string
   etapa_origem_nome?: string
   etapa_destino_nome?: string
   autor_id?: string
