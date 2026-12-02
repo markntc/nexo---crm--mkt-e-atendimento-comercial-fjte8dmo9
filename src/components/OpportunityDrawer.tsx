@@ -52,6 +52,13 @@ import { Mail } from 'lucide-react'
 import { toast } from '@/hooks/use-toast'
 import { AddDealModal } from '@/components/AddDealModal'
 import { EmailComposerModal, type EmailComposerTarget } from '@/components/EmailComposerModal'
+import { HistoricoTimeline } from '@/components/HistoricoTimeline'
+import {
+  registrarEventoHistorico,
+  textoMudancaEtapa,
+  textoMudancaStatus,
+  type HistoricoEventTarget,
+} from '@/lib/historicoEventos'
 import { useEnviarEmailFlow, MSG_SEM_EMAIL } from '@/hooks/useEnviarEmailFlow.tsx'
 import type { AnexoOportunidade } from '@/types'
 import {
@@ -120,6 +127,7 @@ export const OpportunityDrawer: React.FC<OpportunityDrawerProps> = ({
   // Botão SEMPRE clicável: sem conexão → login Microsoft na hora; sem e-mail → mensagem.
   const [isEmailModalOpen, setIsEmailModalOpen] = useState(false)
   const [emailTarget, setEmailTarget] = useState<EmailComposerTarget | null>(null)
+  const [historicoRefresh, setHistoricoRefresh] = useState(0)
   // Lock de fechamento: impede que o drawer seja desmontado em cascata quando um
   // submodal (e-mail, edição, etc.) está aberto sobre ele.
   const isSubModalOpenRef = useRef(false)
@@ -261,6 +269,29 @@ export const OpportunityDrawer: React.FC<OpportunityDrawerProps> = ({
   // da conexão acontece no clique (hook), que inicia o login se necessário.
   const emailDisabledReason = !emailTargetEmail ? MSG_SEM_EMAIL : null
 
+  // Alvo de registro no Histórico: derivado da oportunidade aberta.
+  // (A exceção já existente vale: abrir o redator NÃO fecha o modal de negócio,
+  // então o modal continua montado e o registro sai vinculado ao negócio.)
+  const getAlvoHistorico = (): HistoricoEventTarget => ({
+    marcaId: opportunity?.marca_id ?? null,
+    oportunidadeId: opportunity?.id ?? null,
+    pessoaId: opportunity?.expand?.cliente_b2c_id?.id || null,
+    organizacaoId: opportunity?.expand?.cliente_b2b_id?.id || null,
+  })
+
+  const registrarEmailEnviado = async () => {
+    const alvo = getAlvoHistorico()
+    await registrarEventoHistorico({
+      ...alvo,
+      tipo_evento: 'email_enviado',
+      conteudo: `E-mail enviado para ${emailTarget?.email || ''}${
+        emailTarget?.nome ? ` (${emailTarget.nome})` : ''
+      }`,
+    })
+    // Atualiza a aba Histórico imediatamente (o redator não fecha o modal de negócio)
+    setHistoricoRefresh((k) => k + 1)
+  }
+
   if (!opportunityId) return null
 
   const handleSaveOpportunity = async () => {
@@ -313,9 +344,19 @@ export const OpportunityDrawer: React.FC<OpportunityDrawerProps> = ({
 
   const handleToggleAtividade = async (at: Atividade) => {
     try {
+      const ficouConcluida = !at.concluida
       await pb.collection('atividades').update(at.id, {
-        concluida: !at.concluida,
+        concluida: ficouConcluida,
       })
+      // Histórico: registra conclusão (ou reabertura) da tarefa vinculada ao negócio
+      await registrarEventoHistorico({
+        ...getAlvoHistorico(),
+        tipo_evento: ficouConcluida ? 'tarefa_concluida' : 'tarefa_criada',
+        conteudo: ficouConcluida
+          ? `Tarefa concluída: ${at.descricao || at.tipo}`
+          : `Tarefa reaberta: ${at.descricao || at.tipo}`,
+      })
+      setHistoricoRefresh((k) => k + 1)
       fetchDetail(opportunityId)
       onUpdate()
     } catch (err) {
@@ -353,6 +394,13 @@ export const OpportunityDrawer: React.FC<OpportunityDrawerProps> = ({
 
       setNewAtivOpen(false)
       setAtivDescricao('')
+      // Histórico: registra a criação da tarefa vinculada ao negócio
+      await registrarEventoHistorico({
+        ...getAlvoHistorico(),
+        tipo_evento: 'tarefa_criada',
+        conteudo: ativDescricao,
+      })
+      setHistoricoRefresh((k) => k + 1)
       toast({
         title: 'Atividade agendada',
         description: 'Nova tarefa inserida na esteira comercial.',
@@ -587,7 +635,13 @@ export const OpportunityDrawer: React.FC<OpportunityDrawerProps> = ({
                       value="atividades"
                       className="text-xs font-semibold data-[state=active]:border-b-2 data-[state=active]:border-[#1B4F72] rounded-none px-1 py-2.5"
                     >
-                      Atividades ({atividades.length})
+                      Tarefas ({atividades.length})
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value="historico"
+                      className="text-xs font-semibold data-[state=active]:border-b-2 data-[state=active]:border-[#1B4F72] rounded-none px-1 py-2.5"
+                    >
+                      Histórico
                     </TabsTrigger>
                     <TabsTrigger
                       value="anexos"
@@ -1064,6 +1118,15 @@ export const OpportunityDrawer: React.FC<OpportunityDrawerProps> = ({
                     </div>
                   )}
                 </TabsContent>
+                {/* ABA: HISTÓRICO (linha do tempo de eventos do negócio) */}
+                <TabsContent value="historico" className="flex-1 overflow-y-auto p-5 space-y-4 m-0">
+                  {opportunityId && (
+                    <HistoricoTimeline
+                      opportunityId={opportunityId}
+                      refreshKey={historicoRefresh}
+                    />
+                  )}
+                </TabsContent>
                 {/* ABA 3: ANEXOS (POSICIONADA ENTRE ATIVIDADES E LGPD) */}
                 <TabsContent value="anexos" className="flex-1 overflow-y-auto p-5 space-y-4 m-0">
                   <div className="flex items-center justify-between">
@@ -1435,6 +1498,7 @@ export const OpportunityDrawer: React.FC<OpportunityDrawerProps> = ({
           if (!val) markSubModalClosed()
         }}
         target={emailTarget}
+        onEmailEnviado={registrarEmailEnviado}
       />
     </>
   )

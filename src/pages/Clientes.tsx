@@ -25,6 +25,7 @@ import { extrairCidadeEstado } from '@/lib/geoUtils'
 import { prepararInitialValuesDeLead } from '@/lib/leadConversionUtils'
 import { Repeat } from 'lucide-react'
 import { EmailComposerModal } from '@/components/EmailComposerModal'
+import { registrarEventoHistorico, type HistoricoEventTarget } from '@/lib/historicoEventos'
 import { useEnviarEmailFlow, MSG_SEM_EMAIL } from '@/hooks/useEnviarEmailFlow.tsx'
 import {
   formatCurrencyBRL,
@@ -229,6 +230,15 @@ export default function Clientes() {
     if (isSubModalOpenRef.current) return true
     return Date.now() - subModalCloseTimestampRef.current < 500
   }
+
+  // Alvo de registro no Histórico: a pessoa/organização da ficha aberta. Lido no
+  // momento do uso — nunca estado defasado.
+  const getAlvoHistorico = (): HistoricoEventTarget => ({
+    marcaId: activeBrand?.id ?? null,
+    oportunidadeId: null,
+    pessoaId: selectedB2C?.id ?? null,
+    organizacaoId: selectedB2B?.id ?? null,
+  })
 
   // Modal Novo / Editar Contato (+ Pessoa ou + Organização)
   const [isContactModalOpen, setIsContactModalOpen] = useState(false)
@@ -3127,6 +3137,19 @@ export default function Clientes() {
           if (!val) markSubModalClosed()
         }}
         target={emailTarget}
+        onEmailEnviado={async () => {
+          // Histórico: e-mail enviado a partir da ficha → vínculo com a pessoa/organização
+          // (e com o negócio, quando o envio parte do modal de negócio — não é o caso aqui).
+          const alvo = getAlvoHistorico()
+          if (!alvo.pessoaId && !alvo.organizacaoId) return
+          await registrarEventoHistorico({
+            ...alvo,
+            tipo_evento: 'email_enviado',
+            conteudo: `E-mail enviado para ${emailTarget?.email || ''}${
+              emailTarget?.nome ? ` (${emailTarget.nome})` : ''
+            }`,
+          })
+        }}
       />
 
       {/* MODAL RECOMPRA (AddDealModal PRÉ-PREENCHIDO COM ÚLTIMO NEGÓCIO GANHO) */}

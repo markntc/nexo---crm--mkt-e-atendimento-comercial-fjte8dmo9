@@ -10,6 +10,11 @@ import { useBrand } from '@/contexts/BrandContext'
 import { useAuth } from '@/contexts/AuthContext'
 import type { Funil, Oportunidade, Equipe, ClienteB2B, ClienteB2C, EtapaConfig } from '@/types'
 import { getEtapaNome, isWonStage, isLostStage } from '@/lib/relationshipStatus'
+import {
+  registrarEventoHistorico,
+  textoMudancaEtapa,
+  textoMudancaStatus,
+} from '@/lib/historicoEventos'
 import { OpportunityDrawer } from '@/components/OpportunityDrawer'
 import { AddDealModal } from '@/components/AddDealModal'
 import { WonDealCelebrationModal } from '@/components/WonDealCelebrationModal'
@@ -486,6 +491,40 @@ export default function Pipelines() {
       }
 
       await pb.collection('oportunidades').update(opp.id, payload)
+
+      // Histórico: evento de mudança de etapa (e de status quando vira Ganho/Perdido)
+      const alvo = {
+        marcaId: opp.marca_id,
+        oportunidadeId: opp.id,
+        pessoaId: opp.expand?.pessoa_id?.id || opp.expand?.cliente_b2c_id?.id || null,
+        organizacaoId: opp.expand?.organizacao_id?.id || opp.expand?.cliente_b2b_id?.id || null,
+      }
+      const nomeOrigem =
+        opp.expand?.etapa_id?.nome ||
+        opp.etapa_atual ||
+        (typeof opp.etapa_atual === 'string' ? opp.etapa_atual : '')
+      await registrarEventoHistorico({
+        ...alvo,
+        tipo_evento: 'mudanca_etapa',
+        conteudo: textoMudancaEtapa(nomeOrigem, resolved.nome),
+      })
+      // Mudança de STATUS: só quando o caráter Ganho/Perdido muda de verdade
+      const wasLost =
+        typeof opp.is_lost === 'boolean'
+          ? opp.is_lost
+          : isLostStage(opp.etapa_id || opp.etapa_atual, activeFunil?.etapas_ordenadas)
+      const becomesLost = Boolean(resolved.is_lost)
+      const statusMudou = Boolean(wasWon) !== Boolean(becomesWon) || wasLost !== becomesLost
+      if (statusMudou) {
+        await registrarEventoHistorico({
+          ...alvo,
+          tipo_evento: 'mudanca_status',
+          conteudo: textoMudancaStatus(
+            { is_won: wasWon, is_lost: wasLost, nome: nomeOrigem },
+            { is_won: Boolean(becomesWon), is_lost: becomesLost, nome: resolved.nome },
+          ),
+        })
+      }
 
       toast({
         title: 'Etapa atualizada com sucesso!',

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-17T19:06:45.324Z",
+  "generatedAt": "2026-12-02T14:53:47.531Z",
   "collections": [
     {
       "name": "users",
@@ -1310,6 +1310,86 @@
       "indexes": [
         "CREATE INDEX idx_anexos_oportunidade ON anexos (oportunidade_id)",
         "CREATE INDEX idx_anexos_marca ON anexos (marca_id)"
+      ]
+    },
+    {
+      "name": "historico_eventos",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "marca_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "marcas"
+        },
+        {
+          "name": "oportunidade_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "oportunidades"
+        },
+        {
+          "name": "pessoa_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "pessoas"
+        },
+        {
+          "name": "organizacao_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "organizacoes"
+        },
+        {
+          "name": "tipo_evento",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": [
+            "email_enviado",
+            "mudanca_etapa",
+            "mudanca_status",
+            "tarefa_criada",
+            "tarefa_concluida"
+          ]
+        },
+        {
+          "name": "autor_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "conteudo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_historico_oportunidade ON historico_eventos (oportunidade_id)",
+        "CREATE INDEX idx_historico_marca ON historico_eventos (marca_id)",
+        "CREATE INDEX idx_historico_pessoa ON historico_eventos (pessoa_id)",
+        "CREATE INDEX idx_historico_organizacao ON historico_eventos (organizacao_id)"
       ]
     }
   ]

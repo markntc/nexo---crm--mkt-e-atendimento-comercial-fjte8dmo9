@@ -6,6 +6,7 @@ import { useBrand } from '@/contexts/BrandContext'
 import { useAuth } from '@/contexts/AuthContext'
 import type { Atividade, Oportunidade } from '@/types'
 import { formatDateBR, extractPureDate, getDiffDaysFromToday } from '@/lib/formatters'
+import { registrarEventoHistorico } from '@/lib/historicoEventos'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -154,6 +155,16 @@ export default function Tarefas() {
       await pb.collection('atividades').update(at.id, {
         concluida: !at.concluida,
       })
+      // Histórico: registra conclusão (ou reabertura) da tarefa no negócio vinculado
+      const ficouConcluida = !at.concluida
+      await registrarEventoHistorico({
+        marcaId: at.marca_id,
+        oportunidadeId: at.oportunidade_id,
+        tipo_evento: ficouConcluida ? 'tarefa_concluida' : 'tarefa_criada',
+        conteudo: ficouConcluida
+          ? `Tarefa concluída: ${at.descricao || at.tipo}`
+          : `Tarefa reaberta: ${at.descricao || at.tipo}`,
+      })
       fetchTarefas()
     } catch (err) {
       console.error('Erro ao alternar conclusão da tarefa:', err)
@@ -189,6 +200,14 @@ export default function Tarefas() {
         descricao: newDescricao.trim(),
         data_vencimento: pureVencimento,
         concluida: false,
+      })
+
+      // Histórico: registra a criação da tarefa no negócio vinculado
+      await registrarEventoHistorico({
+        marcaId: marcaId,
+        oportunidadeId: newOppId,
+        tipo_evento: 'tarefa_criada',
+        conteudo: newDescricao.trim(),
       })
 
       // Atualiza o follow up da oportunidade vinculada

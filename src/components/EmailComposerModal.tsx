@@ -35,12 +35,19 @@ interface EmailComposerModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   target: EmailComposerTarget | null
+  /** Chamado APENAS após o envio confirmado pelo provedor (para registrar no histórico). */
+  onEmailEnviado?: () => void | Promise<void>
 }
 
 const erroTexto = (err: unknown): string =>
   err instanceof Error ? err.message : typeof err === 'string' ? err : String(err ?? '')
 
-export function EmailComposerModal({ open, onOpenChange, target }: EmailComposerModalProps) {
+export function EmailComposerModal({
+  open,
+  onOpenChange,
+  target,
+  onEmailEnviado,
+}: EmailComposerModalProps) {
   const [assunto, setAssunto] = useState('')
   const [corpo, setCorpo] = useState('')
   const [sending, setSending] = useState(false)
@@ -147,6 +154,14 @@ export function EmailComposerModal({ open, onOpenChange, target }: EmailComposer
         title: 'E-mail enviado',
         description: `Mensagem enviada para ${destinatario} pela sua conta Outlook.`,
       })
+      // Registra o evento no histórico (aba "Histórico") — best effort, nunca lança.
+      if (onEmailEnviado) {
+        try {
+          await onEmailEnviado()
+        } catch (errHist) {
+          console.warn('[Histórico] Falha ao registrar e-mail enviado:', errHist)
+        }
+      }
       onOpenChange(false)
     } catch (err: unknown) {
       // Erro lançado = resultado desconhecido: NÃO sugerimos reenvio cego.
