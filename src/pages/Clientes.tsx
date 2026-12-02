@@ -26,6 +26,7 @@ import { prepararInitialValuesDeLead } from '@/lib/leadConversionUtils'
 import { Repeat } from 'lucide-react'
 import { EmailComposerModal } from '@/components/EmailComposerModal'
 import { registrarEventoHistorico, type HistoricoEventTarget } from '@/lib/historicoEventos'
+import { EmailsClienteSection } from '@/components/EmailsClienteSection'
 import { useEnviarEmailFlow, MSG_SEM_EMAIL } from '@/hooks/useEnviarEmailFlow.tsx'
 import {
   formatCurrencyBRL,
@@ -239,6 +240,10 @@ export default function Clientes() {
     pessoaId: selectedB2C?.id ?? null,
     organizacaoId: selectedB2B?.id ?? null,
   })
+
+  // Recarrega a seção "E-mails (Outlook)" da ficha após um envio pelo redator.
+  const [emailsRefreshKey, setEmailsRefreshKey] = useState(0)
+  const handleEmailEnviadoNaFicha = () => setEmailsRefreshKey((k) => k + 1)
 
   // Modal Novo / Editar Contato (+ Pessoa ou + Organização)
   const [isContactModalOpen, setIsContactModalOpen] = useState(false)
@@ -2138,6 +2143,12 @@ export default function Clientes() {
                   )}
                 </div>
 
+                {/* E-MAILS SINCRONIZADOS (OUTLOOK) — enviado × recebido */}
+                <EmailsClienteSection
+                  organizacaoId={selectedB2B.id}
+                  refreshKey={emailsRefreshKey}
+                />
+
                 {/* PAINEL LGPD */}
                 <div className="space-y-3 pt-3 border-t border-[#E3E7EB]">
                   <div className="flex items-center justify-between">
@@ -2352,6 +2363,9 @@ export default function Clientes() {
                     </div>
                   )}
                 </div>
+
+                {/* E-MAILS SINCRONIZADOS (OUTLOOK) — enviado × recebido */}
+                <EmailsClienteSection pessoaId={selectedB2C.id} refreshKey={emailsRefreshKey} />
 
                 {/* PAINEL LGPD */}
                 <div className="space-y-3 pt-3 border-t border-[#E3E7EB]">
@@ -3149,6 +3163,8 @@ export default function Clientes() {
               emailTarget?.nome ? ` (${emailTarget.nome})` : ''
             }`,
           })
+          // Recarrega a seção "E-mails (Outlook)" da ficha com o novo evento.
+          handleEmailEnviadoNaFicha()
         }}
       />
 

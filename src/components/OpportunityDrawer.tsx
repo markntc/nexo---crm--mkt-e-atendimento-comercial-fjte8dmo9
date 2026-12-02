@@ -1119,6 +1119,8 @@ export const OpportunityDrawer: React.FC<OpportunityDrawerProps> = ({
                     <HistoricoTimeline
                       opportunityId={opportunityId}
                       refreshKey={historicoRefresh}
+                      pessoaId={clienteB2C?.id || null}
+                      organizacaoId={clienteB2B?.id || null}
                     />
                   )}
                 </TabsContent>
