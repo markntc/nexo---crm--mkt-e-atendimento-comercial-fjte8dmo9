@@ -126,9 +126,14 @@ export function dataOrdenacaoEvento(ev: EventoHistorico): string {
 }
 
 /**
- * Eventos do negócio + eventos vinculados ao cliente do negócio (pessoa /
- * organização) — cobre e-mails sincronizados da caixa Outlook, que nascem
- * vinculados ao contato (e não à oportunidade).
+ * Eventos DO NEGÓCIO (oportunidade_id) + e-mails do cliente do negócio
+ * (pessoa / organização) — cobre e-mails sincronizados da caixa Outlook, que
+ * nascem vinculados ao contato (e não à oportunidade).
+ *
+ * Eventos da pessoa/organização só entram quando são e-mail enviado/recebido:
+ * os demais tipos (negocio_criado, mudanca_etapa/status, tarefas, remanejo)
+ * pertencem a UM negócio — sem esse recorte, negócios diferentes da mesma
+ * organização mostravam o histórico uns dos outros.
  *
  * Ordenação: a query ordena por created e o complemento reordena pela DATA DO
  * EVENTO (email_data quando existir, senão created) — e-mails sincronizados
@@ -139,8 +144,14 @@ export async function listarEventosParaNegocio(
   opts: { pessoaId?: string | null; organizacaoId?: string | null } = {},
 ): Promise<EventoHistorico[]> {
   const partes = [`oportunidade_id = "${oportunidadeId}"`]
-  if (opts.pessoaId) partes.push(`pessoa_id = "${opts.pessoaId}"`)
-  if (opts.organizacaoId) partes.push(`organizacao_id = "${opts.organizacaoId}"`)
+  const clientes = [
+    opts.pessoaId ? `pessoa_id = "${opts.pessoaId}"` : null,
+    opts.organizacaoId ? `organizacao_id = "${opts.organizacaoId}"` : null,
+  ].filter(Boolean) as string[]
+  if (clientes.length > 0) {
+    const tipoEmail = '(tipo_evento = "email_enviado" || tipo_evento = "email_recebido")'
+    partes.push(`(${clientes.join(' || ')} && ${tipoEmail})`)
+  }
   const res = await pb.collection('historico_eventos').getFullList<EventoHistorico>({
     filter: partes.join(' || '),
     sort: '-created',
