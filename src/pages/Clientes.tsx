@@ -681,9 +681,7 @@ export default function Clientes() {
           })
         }
 
-        markSubModalClosed()
-        setIsContactModalOpen(false)
-        resetForm()
+        closeContactModal()
         fetchContatos()
       } catch (err: any) {
         const errStr = JSON.stringify(err || '')
@@ -763,9 +761,7 @@ export default function Clientes() {
           })
         }
 
-        markSubModalClosed()
-        setIsContactModalOpen(false)
-        resetForm()
+        closeContactModal()
         fetchContatos()
       } catch (err: any) {
         const errStr = JSON.stringify(err || '')
@@ -800,6 +796,26 @@ export default function Clientes() {
     setFormCargo('')
     setFormDepartamento('')
     setValidationError(null)
+  }
+
+  // Fechamentos centralizados dos submodais da ficha: TODO caminho de fechamento
+  // (Cancelar, X, Escape, clique fora, salvar) passa por aqui para liberar o
+  // lock anti-cascata (markSubModalClosed). Sem isso, a ficha fica presa
+  // (isSubModalOpenRef.current = true para sempre) até recarregar a página.
+  const closeContactModal = () => {
+    markSubModalClosed()
+    setIsContactModalOpen(false)
+    resetForm()
+  }
+
+  const closeAddContatoModal = () => {
+    markSubModalClosed()
+    setIsAddContatoOpen(false)
+  }
+
+  const closeAddPrefModal = () => {
+    markSubModalClosed()
+    setIsAddPrefOpen(false)
   }
 
   const openNewContactModal = (tipo: 'b2b' | 'b2c') => {
@@ -863,8 +879,7 @@ export default function Clientes() {
         title: 'Pessoa vinculada à organização',
         description: 'Vínculo e cargo estabelecidos com sucesso na base mestre.',
       })
-      markSubModalClosed()
-      setIsAddContatoOpen(false)
+      closeAddContatoModal()
       setSelectedB2CCandidateId('')
       setContatoCargo('')
       setContatoDepto('')
@@ -922,8 +937,7 @@ export default function Clientes() {
         title: 'Consentimento registrado',
         description: `Consentimento ${prefStatus} gravado para o canal ${prefCanal}.`,
       })
-      markSubModalClosed()
-      setIsAddPrefOpen(false)
+      closeAddPrefModal()
       loadClientDetails(selectedB2B?.id, selectedB2C?.id)
     } catch (err) {
       console.error('Erro ao adicionar preferência:', err)
@@ -2426,10 +2440,7 @@ export default function Clientes() {
         open={isContactModalOpen}
         onOpenChange={(open) => {
           setIsContactModalOpen(open)
-          if (!open) {
-            markSubModalClosed()
-            resetForm()
-          }
+          if (!open) closeContactModal()
         }}
       >
         <DialogContent
@@ -2438,9 +2449,7 @@ export default function Clientes() {
             // se propague para a ficha subjacente
             if (selectedB2B || selectedB2C) {
               e.preventDefault()
-              markSubModalClosed()
-              setIsContactModalOpen(false)
-              resetForm()
+              closeContactModal()
             }
           }}
           onCloseAutoFocus={(e) => {
@@ -2746,10 +2755,7 @@ export default function Clientes() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => {
-                  setIsContactModalOpen(false)
-                  resetForm()
-                }}
+                onClick={closeContactModal}
                 className="text-xs rounded-xl border-[#E3E7EB]"
               >
                 Cancelar
@@ -2775,16 +2781,15 @@ export default function Clientes() {
       <Dialog
         open={isAddContatoOpen}
         onOpenChange={(open) => {
-          setIsAddContatoOpen(open)
-          if (!open) markSubModalClosed()
+          if (open) setIsAddContatoOpen(true)
+          else closeAddContatoModal()
         }}
       >
         <DialogContent
           onPointerDownOutside={(e) => {
             if (selectedB2B || selectedB2C) {
               e.preventDefault()
-              markSubModalClosed()
-              setIsAddContatoOpen(false)
+              closeAddContatoModal()
             }
           }}
           onCloseAutoFocus={(e) => e.preventDefault()}
@@ -2842,7 +2847,7 @@ export default function Clientes() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setIsAddContatoOpen(false)}
+                onClick={closeAddContatoModal}
                 className="text-xs rounded-xl border-[#E3E7EB]"
               >
                 Cancelar
@@ -2863,16 +2868,15 @@ export default function Clientes() {
       <Dialog
         open={isAddPrefOpen}
         onOpenChange={(open) => {
-          setIsAddPrefOpen(open)
-          if (!open) markSubModalClosed()
+          if (open) setIsAddPrefOpen(true)
+          else closeAddPrefModal()
         }}
       >
         <DialogContent
           onPointerDownOutside={(e) => {
             if (selectedB2B || selectedB2C) {
               e.preventDefault()
-              markSubModalClosed()
-              setIsAddPrefOpen(false)
+              closeAddPrefModal()
             }
           }}
           onCloseAutoFocus={(e) => e.preventDefault()}
@@ -2944,7 +2948,7 @@ export default function Clientes() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setIsAddPrefOpen(false)}
+                onClick={closeAddPrefModal}
                 className="text-xs rounded-xl border-[#E3E7EB]"
               >
                 Cancelar
