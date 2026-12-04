@@ -197,8 +197,10 @@ export function HistoricoTimeline({
                 {ev.email_para ? `Para: ${ev.email_para}` : ''}
               </p>
             )}
-            {ev.expand?.autor_id?.name && (
+            {ev.expand?.autor_id?.name ? (
               <p className="mt-1 text-[11px] text-[#5D6D7E]">Por: {ev.expand.autor_id.name}</p>
+            ) : (
+              <p className="mt-1 text-[11px] text-[#5D6D7E]">Por: Sistema</p>
             )}
           </div>
         </li>

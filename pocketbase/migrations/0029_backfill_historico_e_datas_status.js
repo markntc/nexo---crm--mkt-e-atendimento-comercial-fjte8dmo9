@@ -14,28 +14,31 @@
 //      (aproximação — a data exata nunca foi guardada) e um evento
 //      'mudanca_status' ("Ganho"/"Perdido") com essa data.
 //
-// Os eventos retroativos são inseridos por SQL cru para que o campo 'created'
-// receba a DATA DO EVENTO (o autodate sobrescreve o valor no Record API).
-// Re-executar a migração não duplica eventos nem reescreve datas existentes.
+// TUDO é feito por SQL cru (app.db().newQuery): o Record API do PocketBase
+// zerou o 'created' e a data de ganho/perda em execuções anteriores (o autodate
+// sobrescreve o valor no save) e quebrou nos NULL das relations. No SQL cru o
+// valor vazio de relation/text é a string vazia (padrão do PocketBase, nunca
+// NULL) e 'created' recebe exatamente a data do evento.
+// Re-executar não duplica eventos nem reescreve datas existentes.
 migrate(
   (app) => {
     // ------------------------------------------------------------------
     // 1. Índice parcial exclusivo em email_message_id (corrige a 0028)
     // ------------------------------------------------------------------
     const colHist = app.findCollectionByNameOrId('historico_eventos')
-    let indiceCorrigido = false
-    try {
-      colHist.removeIndex('idx_historico_email_message')
-      indiceCorrigido = true
-    } catch (_) {}
-    colHist.indexes = colHist.indexes.filter((idx) => !idx.includes('idx_historico_email_message'))
     const indiceParcial =
       "CREATE UNIQUE INDEX `idx_historico_email_message` ON `historico_eventos` (`email_message_id`) WHERE `email_message_id` != '' AND `email_message_id` IS NOT NULL"
-    if (colHist.indexes.indexOf(indiceParcial) === -1) {
+    const idxAtuais = colHist.indexes || []
+    const temIndiceEmail = idxAtuais.some((idx) => idx.includes('idx_historico_email_message'))
+    const temIndiceParcial = idxAtuais.some(
+      (idx) => idx.includes('idx_historico_email_message') && idx.includes('WHERE'),
+    )
+    if (temIndiceEmail && !temIndiceParcial) {
+      try {
+        colHist.removeIndex('idx_historico_email_message')
+      } catch (_) {}
+      colHist.indexes = idxAtuais.filter((idx) => !idx.includes('idx_historico_email_message'))
       colHist.indexes.push(indiceParcial)
-      indiceCorrigido = true
-    }
-    if (indiceCorrigido) {
       app.save(colHist)
       console.log('[migracao_0029] Índice email_message_id convertido para parcial exclusivo')
     }
@@ -59,19 +62,25 @@ migrate(
     }
 
     // ------------------------------------------------------------------
-    // Helpers do backfill
+    // 3. Reparo dos resíduos de execuções parciais anteriores
     // ------------------------------------------------------------------
-    const etapasCache = {} // funilId -> [{ id, nome, is_won, is_lost, ordem }]
-    const etapasDoFunil = (funilId) => {
-      if (etapasCache[funilId]) return etapasCache[funilId]
-      let lista = []
-      try {
-        lista = app.findRecordsByFilter('etapas_funil', `funil_id = "${funilId}"`, 'ordem', 500, 0)
-      } catch (_) {}
-      etapasCache[funilId] = lista
-      return lista
-    }
+    // Eventos 'mudanca_status' gravados com created vazio (bug do Record API)
+    // são inviáveis (sem data não há ordem na timeline) e são removidos — a
+    // etapa 5 recria o evento correto.
+    const resRemovidos = app
+      .db()
+      .newQuery(
+        "DELETE FROM historico_eventos WHERE tipo_evento = 'mudanca_status' AND (created IS NULL OR created = '' OR created = '0001-01-01 00:00:00.000Z')",
+      )
+      .execute()
+    console.log(
+      '[migracao_0029] Eventos mudanca_status sem data removidos (resíduos):',
+      resRemovidos,
+    )
 
+    // ------------------------------------------------------------------
+    // 4. Helpers do backfill
+    // ------------------------------------------------------------------
     // Heurística idêntica à de relationshipStatus.ts (fallback quando o negócio
     // não tem etapa_id ou a etapa não existe mais).
     const nomesWon = new Set([
@@ -85,8 +94,11 @@ migrate(
     ])
     const nomesLost = new Set(['perdido', 'fechado perdido', 'cancelado', 'descartado'])
 
-    // Inserção por SQL cru: permite gravar 'created' com a data do evento
-    // (o autodate do PocketBase sobrescreve o valor no Record API).
+    // Escapa string para SQL e devolve '' para null/undefined (o PocketBase
+    // guarda relation/text vazio como string vazia, NUNCA NULL).
+    const esc = (v) => "'" + String(v == null ? '' : v).replace(/'/g, "''") + "'"
+
+    // Id do PocketBase: 15 caracteres alfanuméricos
     const gerarId = () => {
       const alfabeto = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
       let s = ''
@@ -95,44 +107,58 @@ migrate(
       }
       return s
     }
-    const esc = (v) => (v == null ? 'NULL' : "'" + String(v).replace(/'/g, "''") + "'")
 
     const inserirEvento = (campos, dataEvento) => {
-      const sql =
-        'INSERT INTO historico_eventos ' +
-        '(id, marca_id, oportunidade_id, pessoa_id, organizacao_id, tipo_evento, autor_id, conteudo, email_message_id, email_direcao, email_de, email_para, email_assunto, email_data, funil_id, etapa_origem_nome, etapa_destino_nome, created) ' +
-        'VALUES (' +
-        [
-          esc(gerarId()),
-          esc(campos.marca_id),
-          esc(campos.oportunidade_id),
-          esc(campos.pessoa_id),
-          esc(campos.organizacao_id),
-          esc(campos.tipo_evento),
-          esc(campos.autor_id),
-          esc(campos.conteudo),
-          esc(campos.email_message_id),
-          esc(campos.email_direcao),
-          esc(campos.email_de),
-          esc(campos.email_para),
-          esc(campos.email_assunto),
-          esc(campos.email_data),
-          esc(campos.funil_id),
-          esc(campos.etapa_origem_nome),
-          esc(campos.etapa_destino_nome),
-          esc(dataEvento),
-        ].join(', ') +
-        ')'
-      app.db().newQuery(sql).execute()
+      app
+        .db()
+        .newQuery(
+          'INSERT INTO historico_eventos ' +
+            '(id, marca_id, oportunidade_id, pessoa_id, organizacao_id, tipo_evento, autor_id, conteudo, email_message_id, email_direcao, email_de, email_para, email_assunto, email_data, funil_id, etapa_origem_nome, etapa_destino_nome, created) ' +
+            'VALUES (' +
+            [
+              esc(gerarId()),
+              esc(campos.marca_id),
+              esc(campos.oportunidade_id),
+              esc(campos.pessoa_id),
+              esc(campos.organizacao_id),
+              esc(campos.tipo_evento),
+              esc(campos.autor_id),
+              esc(campos.conteudo),
+              esc(campos.email_message_id),
+              esc(campos.email_direcao),
+              esc(campos.email_de),
+              esc(campos.email_para),
+              esc(campos.email_assunto),
+              esc(campos.email_data),
+              esc(campos.funil_id),
+              esc(campos.etapa_origem_nome),
+              esc(campos.etapa_destino_nome),
+              esc(dataEvento),
+            ].join(', ') +
+            ')',
+        )
+        .execute()
     }
 
     // ------------------------------------------------------------------
-    // 3. Backfill dos negócios existentes (idempotente)
+    // 5. Backfill dos negócios existentes (idempotente)
     // ------------------------------------------------------------------
     let criadosCount = 0
     let statusCount = 0
     const opps = app.findRecordsByFilter('oportunidades', '1=1', 'created', 0, 0)
     console.log(`[migracao_0029] Backfill: ${opps.length} negócio(s) para processar`)
+
+    // Cache de etapas por funil (id, nome, is_won, is_lost)
+    const etapasCache = {}
+    const etapasDoFunil = (funilId) => {
+      if (etapasCache[funilId]) return etapasCache[funilId]
+      let lista = []
+      try {
+        lista = app.findRecordsByFilter('etapas_funil', `funil_id = "${funilId}"`, 'ordem', 500, 0)
+      } catch (_) {}
+      etapasCache[funilId] = lista
+      return lista
+    }
 
     for (const opp of opps) {
       const oppId = opp.id
@@ -157,17 +183,13 @@ migrate(
           tiposExistentes.add(tipo)
           if (tipo === 'mudanca_status') {
             const conteudo = String(ev.getString('conteudo') || '')
-            if (conteudo.indexOf('→ Ganho') !== -1 || conteudo.indexOf('-> Ganho') !== -1) {
-              statusGanhoRegistrado.v = true
-            }
-            if (conteudo.indexOf('→ Perdido') !== -1 || conteudo.indexOf('-> Perdido') !== -1) {
-              statusPerdidoRegistrado.v = true
-            }
+            if (conteudo.indexOf('Ganho') !== -1) statusGanhoRegistrado.v = true
+            if (conteudo.indexOf('Perdido') !== -1) statusPerdidoRegistrado.v = true
           }
         }
       } catch (_) {}
 
-      // --- 3a. Evento negocio_criado (data real de criação do registro) ------
+      // --- 5a. Evento negocio_criado (data real de criação do registro) ------
       if (!tiposExistentes.has('negocio_criado')) {
         inserirEvento(
           {
@@ -176,15 +198,15 @@ migrate(
             pessoa_id: clienteB2cId,
             organizacao_id: clienteB2bId,
             tipo_evento: 'negocio_criado',
-            autor_id: null,
+            autor_id: '', // evento do sistema — sem usuário; '' = vazio (nunca NULL)
             conteudo: `Negócio criado: "${opp.getString('titulo') || 'Sem título'}"`,
           },
-          opp.getDateTime('created').string(),
+          String(opp.getDateTime('created').string() || ''),
         )
         criadosCount++
       }
 
-      // --- 3b. Negócios ganhos/perdidos sem data: backfill de data + evento ---
+      // --- 5b. Negócios ganhos/perdidos sem data: backfill de data + evento ---
       const funilId = opp.getString('funil_id') || ''
       const etapas = funilId ? etapasDoFunil(funilId) : []
 
@@ -225,22 +247,36 @@ migrate(
         nomesLost.has(etapaNome)
       if (!isWon && !isLost) continue
 
-      // Data de ganho/perda: a data exata nunca foi guardada — aproximação com a
-      // última atualização do registro.
-      const dataRef = opp.getDateTime('updated')
-      const campoData = isWon ? 'data_ganho' : 'data_perda'
+      // Data do ganho/perda: a data exata nunca foi guardada (o campo é novo) —
+      // aproximação com a última atualização do registro, comparada por SQL
+      // (o DateTime do Record API é sempre truthy, inclusive o zero).
+      const ehGanho = isWon && !isLost
+      const ehPerda = isLost && !isWon
+      if (!ehGanho && !ehPerda) continue
 
-      const precisaData = isWon ? !opp.getDateTime('data_ganho') : !opp.getDateTime('data_perda')
-      const precisaEvento = isWon ? !statusGanhoRegistrado.v : !statusPerdidoRegistrado.v
+      const campoData = ehGanho ? 'data_ganho' : 'data_perda'
+      const dataUpdated = String(opp.getDateTime('updated').string() || '')
+      const dataAtualCampo = opp.getString(campoData) || '' // '' quando vazia
+      const precisaData = !dataAtualCampo
+      const precisaEvento = ehGanho ? !statusGanhoRegistrado.v : !statusPerdidoRegistrado.v
 
       if (!precisaData && !precisaEvento) continue
 
       if (precisaData) {
-        opp.set(campoData, dataRef)
+        // SQL cru: garante que a data fica gravada (o Record API zera datas
+        // definidas via record.set em campos date novos).
+        app
+          .db()
+          .newQuery(`UPDATE oportunidades SET ${campoData} = {:d} WHERE id = {:id}`)
+          .bind({ d: dataUpdated, id: oppId })
+          .execute()
         // Limpa o campo complementar para o negócio ficar coerente
-        const campoOposto = isWon ? 'data_perda' : 'data_ganho'
-        if (opp.getDateTime(campoOposto)) opp.set(campoOposto, null)
-        app.save(opp)
+        const campoOposto = ehGanho ? 'data_perda' : 'data_ganho'
+        app
+          .db()
+          .newQuery(`UPDATE oportunidades SET ${campoOposto} = '' WHERE id = {:id}`)
+          .bind({ id: oppId })
+          .execute()
       }
 
       if (precisaEvento) {
@@ -251,12 +287,12 @@ migrate(
             pessoa_id: clienteB2cId,
             organizacao_id: clienteB2bId,
             tipo_evento: 'mudanca_status',
-            autor_id: null,
-            conteudo: isWon
+            autor_id: '', // evento do sistema — sem usuário; '' = vazio (nunca NULL)
+            conteudo: ehGanho
               ? 'Status alterado: Aberto → Ganho'
               : 'Status alterado: Aberto → Perdido',
           },
-          dataRef.string(),
+          dataUpdated,
         )
         statusCount++
       }

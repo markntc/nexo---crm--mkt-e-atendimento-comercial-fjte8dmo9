@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T14:26:17.050Z",
+  "generatedAt": "2026-12-04T14:53:06.477Z",
   "collections": [
     {
       "name": "users",
@@ -783,6 +783,18 @@
           "type": "bool",
           "required": false,
           "system": false
+        },
+        {
+          "name": "data_ganho",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "data_perda",
+          "type": "date",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -1453,7 +1465,7 @@
         "CREATE INDEX idx_historico_marca ON historico_eventos (marca_id)",
         "CREATE INDEX idx_historico_pessoa ON historico_eventos (pessoa_id)",
         "CREATE INDEX idx_historico_organizacao ON historico_eventos (organizacao_id)",
-        "CREATE UNIQUE INDEX `idx_historico_email_message` ON `historico_eventos` (email_message_id)"
+        "CREATE UNIQUE INDEX `idx_historico_email_message` ON `historico_eventos` (`email_message_id`) WHERE `email_message_id` != '' AND `email_message_id` IS NOT NULL"
       ]
     }
   ]
