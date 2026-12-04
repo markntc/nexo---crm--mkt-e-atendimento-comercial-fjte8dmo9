@@ -1548,6 +1548,31 @@ export const AddDealModal: React.FC<AddDealModalProps> = ({
           throw new Error(res?.message || 'Falha na resposta do servidor ao criar negócio atômico.')
         }
 
+        // Histórico: evento 'negocio_criado' para a criação pelo modal — best effort
+        // (registrarEventoHistorico nunca lança; cobre também a conversão de lead,
+        // que abre este mesmo modal em modo criação com lead_origem_id).
+        // O hook servidor da rota também registra (idempotente); aqui só grava se
+        // ainda não existir evento para o negócio.
+        try {
+          const jaExiste = await pb.collection('historico_eventos').getList(1, 1, {
+            filter: `oportunidade_id = "${res.oportunidade_id}" && tipo_evento = "negocio_criado"`,
+          })
+          if (jaExiste.totalItems === 0) {
+            await registrarEventoHistorico({
+              marcaId: activeMarcaId || null,
+              oportunidadeId: res.oportunidade_id,
+              pessoaId: res.pessoa_id || selectedPersonId || null,
+              organizacaoId: res.organizacao_id || selectedOrgId || null,
+              tipo_evento: 'negocio_criado',
+              conteudo: `Negócio criado: "${titulo.trim() || 'Novo negócio'}" (etapa "${resolvedEtapaAtual || 'Primeiro contato'}")`,
+              etapaDestinoNome: resolvedEtapaAtual || null,
+              funilId: resolvedFunilId || null,
+            })
+          }
+        } catch (errHist) {
+          console.warn('[AddDealModal] Aviso ao registrar negocio_criado:', errHist)
+        }
+
         // Avisos de deduplicação/vinculação automática caso tenham ocorrido no servidor
         if (res.org_vinculada_auto && res.org_vinculada_nome) {
           toast({

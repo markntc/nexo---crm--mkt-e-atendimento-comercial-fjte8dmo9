@@ -255,6 +255,72 @@ routerAdd(
     let pessoaVinculadaNome = ''
     let createdDealId = ''
     let createdAtivId = ''
+    let createdFunilId = ''
+    let createdEtapaNome = ''
+
+    // Registra o evento 'negocio_criado' no histórico (best effort: nunca quebra
+    // a criação). Idempotente — só grava se o negócio ainda não tiver o evento.
+    // SQL cru: o Record API do PocketBase zera o autodate 'created' e grava NULL
+    // em relations vazias (causa de NOT NULL constraint failed); no SQL cru o
+    // valor vazio de relation é a string '' e created recebe a data exata.
+    const registrarEventoCriacao = (
+      dealId,
+      marcaId,
+      pessoaId,
+      organizacaoId,
+      funilId,
+      etapaNome,
+      titulo,
+      autorId,
+    ) => {
+      try {
+        const existentes = $app.findRecordsByFilter(
+          'historico_eventos',
+          `oportunidade_id = "${dealId}" && tipo_evento = "negocio_criado"`,
+          '-created',
+          1,
+          0,
+        )
+        if (existentes && existentes.length > 0) return
+
+        const esc = (v) => "'" + String(v == null ? '' : v).replace(/'/g, "''") + "'"
+        const agora = new Date().toISOString()
+
+        $app
+          .db()
+          .newQuery(
+            'INSERT INTO historico_eventos ' +
+              '(marca_id, oportunidade_id, pessoa_id, organizacao_id, tipo_evento, autor_id, conteudo, email_message_id, email_direcao, email_de, email_para, email_assunto, email_data, funil_id, etapa_origem_nome, etapa_destino_nome, created) ' +
+              'VALUES (' +
+              [
+                esc(marcaId),
+                esc(dealId),
+                esc(pessoaId),
+                esc(organizacaoId),
+                esc('negocio_criado'),
+                esc(autorId || ''),
+                esc(
+                  `Negócio criado: "${titulo || 'Novo negócio'}" (etapa "${etapaNome || 'Primeiro contato'}")`,
+                ),
+                esc(''),
+                esc(''),
+                esc(''),
+                esc(''),
+                esc(''),
+                esc(''),
+                esc(funilId),
+                esc(''),
+                esc(etapaNome),
+                esc(agora),
+              ].join(', ') +
+              ')',
+          )
+          .execute()
+        console.log('[criar-completo] Evento negocio_criado registrado para', dealId)
+      } catch (errHist) {
+        console.warn('[criar-completo] Falha ao registrar negocio_criado (best effort):', errHist)
+      }
+    }
 
     // Bloco de Execução Atômica
     try {
@@ -663,6 +729,8 @@ routerAdd(
 
           txApp.save(oppRec)
           createdDealId = oppRec.id
+          createdFunilId = resolvedFunilId || ''
+          createdEtapaNome = resolvedEtapaNome || ''
         } catch (errCreateDeal) {
           const errMsg = String(errCreateDeal || '')
           throw new Error(`STEP_ERROR:OPORTUNIDADE:Falha ao criar oportunidade: ${errMsg}`)
@@ -804,6 +872,22 @@ routerAdd(
         message: 'Não foi possível salvar o negócio. Nenhuma alteração foi gravada.',
         detail: fullError,
       })
+    }
+
+    // Histórico: evento 'negocio_criado' no servidor — cobre qualquer consumidor
+    // da rota. Best effort e idempotente: se o cliente (AddDealModal) já gravou
+    // o evento, este não duplica.
+    if (createdDealId) {
+      registrarEventoCriacao(
+        createdDealId,
+        marcaId,
+        finalPessoaId,
+        finalOrgId,
+        createdFunilId,
+        createdEtapaNome,
+        titulo,
+        currentUserId,
+      )
     }
 
     return e.json(200, {
