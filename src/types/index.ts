@@ -226,6 +226,10 @@ export interface Oportunidade {
   etapa_atual: string
   is_won?: boolean
   is_lost?: boolean
+  /** Data exata em que o negócio foi marcado como Ganho (ISO 8601). */
+  data_ganho?: string | null
+  /** Data exata em que o negócio foi marcado como Perdido (ISO 8601). */
+  data_perda?: string | null
   vendedor_id: string
   proxima_acao_data?: string
   proxima_acao_descricao?: string

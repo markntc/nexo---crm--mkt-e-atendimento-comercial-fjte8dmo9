@@ -116,9 +116,23 @@ export async function listarEventosOportunidade(
 }
 
 /**
+ * Data do evento para ordenação: quando o evento tem data própria (e-mail:
+ * data de envio/recebimento no provedor), usa essa data; senão, a data de
+ * gravação (created). Retroativos inseridos por backfill têm created = data
+ * real do evento, então entram na posição cronológica certa.
+ */
+export function dataOrdenacaoEvento(ev: EventoHistorico): string {
+  return ev.email_data || ev.created || ''
+}
+
+/**
  * Eventos do negócio + eventos vinculados ao cliente do negócio (pessoa /
  * organização) — cobre e-mails sincronizados da caixa Outlook, que nascem
  * vinculados ao contato (e não à oportunidade).
+ *
+ * Ordenação: a query ordena por created e o complemento reordena pela DATA DO
+ * EVENTO (email_data quando existir, senão created) — e-mails sincronizados
+ * atrasados ficam na posição cronológica certa, não no topo.
  */
 export async function listarEventosParaNegocio(
   oportunidadeId: string,
@@ -127,11 +141,14 @@ export async function listarEventosParaNegocio(
   const partes = [`oportunidade_id = "${oportunidadeId}"`]
   if (opts.pessoaId) partes.push(`pessoa_id = "${opts.pessoaId}"`)
   if (opts.organizacaoId) partes.push(`organizacao_id = "${opts.organizacaoId}"`)
-  return pb.collection('historico_eventos').getFullList<EventoHistorico>({
+  const res = await pb.collection('historico_eventos').getFullList<EventoHistorico>({
     filter: partes.join(' || '),
     sort: '-created',
     expand: 'autor_id',
   })
+  return res.sort(
+    (a, b) => dataOrdenacaoEvento(b).localeCompare(dataOrdenacaoEvento(a)), // desc
+  )
 }
 
 /** Histórico de e-mails (enviado × recebido) de um cliente, para a ficha. */

@@ -490,6 +490,19 @@ export default function Pipelines() {
         payload.is_lost = Boolean(resolved.is_lost)
       }
 
+      // Datas exatas de ganho/perda: gravadas no momento exato da transição
+      const wasLostPre =
+        typeof opp.is_lost === 'boolean'
+          ? opp.is_lost
+          : isLostStage(opp.etapa_id || opp.etapa_atual, activeFunil?.etapas_ordenadas)
+      const becomesLostPre = Boolean(resolved.is_lost)
+      const becomesWonPre = Boolean(becomesWon)
+      const dataTransicao = new Date().toISOString()
+      if (becomesWonPre && !wasWon) payload.data_ganho = dataTransicao
+      if (becomesLostPre && !wasLostPre) payload.data_perda = dataTransicao
+      if (wasWon && !becomesWonPre && payload.is_won !== undefined) payload.data_ganho = null
+      if (wasLostPre && !becomesLostPre && payload.is_lost !== undefined) payload.data_perda = null
+
       await pb.collection('oportunidades').update(opp.id, payload)
 
       // Histórico: evento de mudança de etapa (e de status quando vira Ganho/Perdido)
@@ -509,19 +522,16 @@ export default function Pipelines() {
         conteudo: textoMudancaEtapa(nomeOrigem, resolved.nome),
       })
       // Mudança de STATUS: só quando o caráter Ganho/Perdido muda de verdade
-      const wasLost =
-        typeof opp.is_lost === 'boolean'
-          ? opp.is_lost
-          : isLostStage(opp.etapa_id || opp.etapa_atual, activeFunil?.etapas_ordenadas)
-      const becomesLost = Boolean(resolved.is_lost)
-      const statusMudou = Boolean(wasWon) !== Boolean(becomesWon) || wasLost !== becomesLost
+      // (wasLostPre/becomesLostPre já calculados junto das datas exatas)
+      const becomesLost = becomesLostPre
+      const statusMudou = Boolean(wasWon) !== becomesWonPre || wasLostPre !== becomesLost
       if (statusMudou) {
         await registrarEventoHistorico({
           ...alvo,
           tipo_evento: 'mudanca_status',
           conteudo: textoMudancaStatus(
-            { is_won: wasWon, is_lost: wasLost, nome: nomeOrigem },
-            { is_won: Boolean(becomesWon), is_lost: becomesLost, nome: resolved.nome },
+            { is_won: wasWon, is_lost: wasLostPre, nome: nomeOrigem },
+            { is_won: becomesWonPre, is_lost: becomesLost, nome: resolved.nome },
           ),
         })
       }

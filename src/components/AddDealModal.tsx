@@ -1332,6 +1332,14 @@ export const AddDealModal: React.FC<AddDealModalProps> = ({
           if (resolvedEtapaAtual) dealPayload.etapa_atual = resolvedEtapaAtual
           dealPayload.is_won = resolvedIsWon
           dealPayload.is_lost = resolvedIsLost
+
+          // Datas exatas de ganho/perda: gravadas no momento exato da transição
+          // (e limpas quando o negócio sai de Ganho/Perdido)
+          const agora = new Date().toISOString()
+          if (resolvedIsWon && !initialValues?.is_won) dealPayload.data_ganho = agora
+          if (resolvedIsLost && !initialValues?.is_lost) dealPayload.data_perda = agora
+          if (!resolvedIsWon && initialValues?.is_won) dealPayload.data_ganho = null
+          if (!resolvedIsLost && initialValues?.is_lost) dealPayload.data_perda = null
         }
 
         // Atualiza negócio existente enviando APENAS campos que existem na collection oportunidades
