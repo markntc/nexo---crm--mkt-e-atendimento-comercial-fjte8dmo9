@@ -4,17 +4,18 @@ import { useNavigate } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
 import { useBrand } from '@/contexts/BrandContext'
 import { useAuth } from '@/contexts/AuthContext'
-import type { Oportunidade, Atividade, Lead } from '@/types'
+import type { Oportunidade, Atividade } from '@/types'
 import {
   formatCurrencyBRL,
   formatDateBR,
   getFollowUpStatus,
   getDiffDaysFromToday,
 } from '@/lib/formatters'
-import { isWonStage } from '@/lib/relationshipStatus'
+import { isWonStage, isLostStage } from '@/lib/relationshipStatus'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { InfoHint } from '@/components/InfoHint'
 import {
   TrendingUp,
   DollarSign,
@@ -27,8 +28,6 @@ import {
   Briefcase,
   Target,
   FileSpreadsheet,
-  Building2,
-  Calendar,
 } from 'lucide-react'
 import {
   BarChart,
@@ -42,6 +41,60 @@ import {
   Cell,
   Legend,
 } from 'recharts'
+
+// Cores do gráfico de donut
+const DONUT_COLORS = ['#1B4F72', '#2E86C1', '#27AE60', '#E67E22', '#8E44AD', '#34495E', '#F39C12']
+
+/** Verdadeiro quando a data ISO cai no ano corrente. */
+function noAnoCorrente(iso?: string | null): boolean {
+  if (!iso) return false
+  const d = new Date(iso)
+  return !Number.isNaN(d.getTime()) && d.getFullYear() === new Date().getFullYear()
+}
+
+/** Negócio ganho: flag is_won; sem flag, cai na regra de nome da etapa. */
+function ehGanho(o: Oportunidade): boolean {
+  return typeof o.is_won === 'boolean'
+    ? o.is_won
+    : isWonStage(o.etapa_atual, undefined, { is_won: o.is_won, is_lost: o.is_lost })
+}
+
+/** Negócio perdido: flag is_lost; sem flag, cai na regra de nome da etapa. */
+function ehPerdido(o: Oportunidade): boolean {
+  return typeof o.is_lost === 'boolean'
+    ? o.is_lost
+    : isLostStage(o.etapa_atual, undefined, { is_won: o.is_won, is_lost: o.is_lost })
+}
+
+interface KpiCardProps {
+  titulo: string
+  info: string
+  icone: React.ReactNode
+  valor: React.ReactNode
+  barraCor: string
+}
+
+function KpiCard({ titulo, info, icone, valor, barraCor }: KpiCardProps) {
+  return (
+    <Card className="border-[#D5DBDB] bg-white shadow-xs hover:shadow-md transition-shadow relative overflow-hidden">
+      <div className="absolute top-0 left-0 right-0 h-1" style={{ backgroundColor: barraCor }} />
+      <CardContent className="p-5">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#5D6D7E] truncate">
+              {titulo}
+            </span>
+            <InfoHint titulo={titulo} texto={info} />
+          </div>
+          {icone}
+        </div>
+        <div className="mt-3">
+          <div className="text-2xl sm:text-3xl font-bold text-[#1C2833] truncate">{valor}</div>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
 
 export default function Index() {
   const navigate = useNavigate()
@@ -58,7 +111,6 @@ export default function Index() {
 
   const [oportunidades, setOportunidades] = useState<Oportunidade[]>([])
   const [atividades, setAtividades] = useState<Atividade[]>([])
-  const [leads, setLeads] = useState<Lead[]>([])
   const [isLoading, setIsLoading] = useState(true)
 
   const fetchData = async () => {
@@ -66,7 +118,6 @@ export default function Index() {
     try {
       const oppFilters: string[] = []
       const ativFilters: string[] = []
-      const leadFilters: string[] = []
 
       // 1. Filtro por marca ativa:
       // Para Supervisor e Vendedor: OBRIGATORIAMENTE a marca ativa
@@ -74,50 +125,40 @@ export default function Index() {
       if (activeBrand) {
         oppFilters.push(`marca_id = "${activeBrand.id}"`)
         ativFilters.push(`marca_id = "${activeBrand.id}"`)
-        leadFilters.push(`marca_id = "${activeBrand.id}"`)
       }
 
       // 2. Filtro por escopo de visibilidade:
-      // Representante: escopo FIXO 'proprios' (apenas seus próprios negócios, tarefas e leads)
-      // Vendedor: vê apenas seus próprios negócios/atividades/leads se escopoVisibilidade === 'proprios'
+      // Representante: escopo FIXO 'proprios' (apenas seus próprios negócios e tarefas)
+      // Vendedor: vê apenas seus próprios negócios/atividades se escopoVisibilidade === 'proprios'
       // Supervisor: se escopo for 'equipe', pode ver os itens da equipe ou da marca ativa dele
       if (user && !isAdmin && !isDiretoria) {
         if (isRepresentante || (isVendedor && escopoVisibilidade === 'proprios')) {
           oppFilters.push(`vendedor_id = "${user.id}"`)
           ativFilters.push(`responsavel_id = "${user.id}"`)
-          leadFilters.push(`criado_por_id = "${user.id}"`)
         } else if (escopoVisibilidade === 'proprios') {
           oppFilters.push(`vendedor_id = "${user.id}"`)
           ativFilters.push(`responsavel_id = "${user.id}"`)
-          leadFilters.push(`criado_por_id = "${user.id}"`)
         }
       }
 
       const oppFilter = oppFilters.join(' && ')
       const ativFilter = ativFilters.join(' && ')
-      const leadFilter = leadFilters.join(' && ')
 
-      const [oppRes, ativRes, leadRes] = await Promise.all([
+      const [oppRes, ativRes] = await Promise.all([
         pb.collection('oportunidades').getFullList<Oportunidade>({
           filter: oppFilter || undefined,
           expand: 'marca_id,cliente_b2b_id,cliente_b2c_id,vendedor_id',
-          sort: '-created',
+          sort: '-updated',
         }),
         pb.collection('atividades').getFullList<Atividade>({
           filter: ativFilter || undefined,
           expand: 'marca_id,oportunidade_id,responsavel_id',
           sort: 'data_vencimento',
         }),
-        pb.collection('leads').getFullList<Lead>({
-          filter: leadFilter || undefined,
-          expand: 'marca_id',
-          sort: '-created',
-        }),
       ])
 
       setOportunidades(oppRes)
       setAtividades(ativRes)
-      setLeads(leadRes)
     } catch (err) {
       console.error('Erro ao carregar dados do dashboard:', err)
     } finally {
@@ -129,30 +170,34 @@ export default function Index() {
     fetchData()
   }, [activeBrand, user?.id, escopoVisibilidade])
 
-  // Cálculos de KPIs
-  const totalOportunidades = oportunidades.length
-  const valorTotalPipeline = oportunidades.reduce((sum, o) => sum + (o.valor_estimado || 0), 0)
+  // ---- KPIs ----
+  // Negócios gerados: criados no ano corrente
+  const negociosGerados = oportunidades.filter((o) => noAnoCorrente(o.created)).length
 
-  // Tarefas vencidas
+  // Ganhos: status ganho com data de ganho no ano corrente (fallback: atualização/criação)
+  const ganhosNoAno = oportunidades.filter(
+    (o) => ehGanho(o) && noAnoCorrente(o.data_ganho || o.updated || o.created),
+  ).length
+
+  // Conversão: ganhos ÷ criados do ano corrente
+  const taxaConversao =
+    negociosGerados > 0 ? ((ganhosNoAno / negociosGerados) * 100).toFixed(1) : '0.0'
+
+  // Oportunidades: somente negócios em aberto (sem ganhos nem perdidos)
+  const emAberto = oportunidades.filter((o) => !ehGanho(o) && !ehPerdido(o))
+  const valorPotencial = emAberto.reduce((sum, o) => sum + (o.valor_estimado || 0), 0)
+
+  // Tarefas vencidas: pendentes com vencimento anterior a hoje
   const tarefasVencidas = atividades.filter((a) => {
     if (a.concluida || !a.data_vencimento) return false
     const diff = getDiffDaysFromToday(a.data_vencimento)
     return diff !== null && diff < 0
   })
 
-  // Taxa de conversão: passa a usar as flags is_won/is_lost prioritariamente com fallback canônico
-  const oportunidadesGanhas = oportunidades.filter((o) =>
-    typeof o.is_won === 'boolean'
-      ? o.is_won
-      : isWonStage(o.etapa_atual, undefined, { is_won: o.is_won, is_lost: o.is_lost }),
-  ).length
-  const taxaConversao =
-    totalOportunidades > 0 ? ((oportunidadesGanhas / totalOportunidades) * 100).toFixed(1) : '0.0'
-
-  // Gráfico de Valor por Etapa
+  // Gráfico: Valor por Etapa (somente em aberto)
   const etapaMap: Record<string, number> = {}
   const etapaCountMap: Record<string, number> = {}
-  oportunidades.forEach((o) => {
+  emAberto.forEach((o) => {
     const et = o.etapa_atual || 'Outros'
     etapaMap[et] = (etapaMap[et] || 0) + (o.valor_estimado || 0)
     etapaCountMap[et] = (etapaCountMap[et] || 0) + 1
@@ -164,25 +209,22 @@ export default function Index() {
     valor: etapaMap[et],
   }))
 
-  // Cores do gráfico de donut
-  const DONUT_COLORS = ['#1B4F72', '#2E86C1', '#27AE60', '#E67E22', '#8E44AD', '#34495E', '#F39C12']
   const donutChartData = Object.keys(etapaCountMap).map((et) => ({
     name: et,
     value: etapaCountMap[et],
   }))
 
-  // Gráfico de Leads por Origem
-  const leadOrigemMap: Record<string, number> = {}
-  leads.forEach((l) => {
-    leadOrigemMap[l.origem] = (leadOrigemMap[l.origem] || 0) + 1
-  })
-  const leadsBarData = Object.keys(leadOrigemMap).map((origem) => ({
-    origem,
-    quantidade: leadOrigemMap[origem],
-  }))
+  // Oportunidades Recentes: 5 últimas movimentações (ordenadas por atualização)
+  const oportunidadesRecentes = oportunidades.slice(0, 5)
 
-  // Próximas 5 tarefas pendentes
-  const proximasTarefas = atividades.filter((a) => !a.concluida).slice(0, 5)
+  // Próximas Tarefas: pendentes com vencimento hoje ou futuro, por data
+  const proximasTarefas = atividades
+    .filter((a) => {
+      if (a.concluida || !a.data_vencimento) return false
+      const diff = getDiffDaysFromToday(a.data_vencimento)
+      return diff !== null && diff >= 0
+    })
+    .slice(0, 5)
 
   const toggleConcluirTarefa = async (at: Atividade) => {
     try {
@@ -195,16 +237,15 @@ export default function Index() {
     }
   }
 
+  const corPrincipal = isConsolidated ? '#1B4F72' : currentBrandColor
+
   return (
     <div className="space-y-6">
       {/* CABEÇALHO DO DASHBOARD */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-[#D5DBDB]/60">
         <div>
           <div className="flex items-center space-x-2">
-            <span
-              className="w-3 h-3 rounded-full"
-              style={{ backgroundColor: isConsolidated ? '#1B4F72' : currentBrandColor }}
-            />
+            <span className="w-3 h-3 rounded-full" style={{ backgroundColor: corPrincipal }} />
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#1C2833]">
               {isConsolidated
                 ? 'Visão Geral Consolidada — Todas as Marcas'
@@ -239,115 +280,96 @@ export default function Index() {
         </div>
       </div>
 
-      {/* LINHA DE 4 KPIS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* KPI 1 */}
-        <Card className="border-[#D5DBDB] bg-white shadow-xs hover:shadow-md transition-shadow relative overflow-hidden">
-          <div
-            className="absolute top-0 left-0 right-0 h-1"
-            style={{ backgroundColor: isConsolidated ? '#1B4F72' : currentBrandColor }}
-          />
-          <CardContent className="p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#5D6D7E]">
-                Oportunidades em Aberto
-              </span>
-              <div className="p-2 rounded-lg bg-blue-50 text-[#1B4F72]">
-                <TrendingUp className="w-4 h-4" />
-              </div>
+      {/* LINHA DE KPIS */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+        <KpiCard
+          titulo="Negócios gerados"
+          info="Negócios gerados: negócios criados no ano corrente (pela data de criação)."
+          barraCor={corPrincipal}
+          icone={
+            <div className="p-2 rounded-lg bg-blue-50 text-[#1B4F72]">
+              <Briefcase className="w-4 h-4" />
             </div>
-            <div className="mt-3">
-              <div className="text-3xl font-bold text-[#1C2833]">{totalOportunidades}</div>
-              <p className="text-[11px] text-[#5D6D7E] mt-1">Negociações ativas nos funis</p>
+          }
+          valor={negociosGerados}
+        />
+        <KpiCard
+          titulo="Ganhos"
+          info="Ganhos: negócios com status ganho no ano corrente, pela data de ganho (se vazia, usa a data de atualização ou de criação)."
+          barraCor={corPrincipal}
+          icone={
+            <div className="p-2 rounded-lg bg-emerald-50 text-emerald-700">
+              <TrendingUp className="w-4 h-4" />
             </div>
-          </CardContent>
-        </Card>
-
-        {/* KPI 2 */}
-        <Card className="border-[#D5DBDB] bg-white shadow-xs hover:shadow-md transition-shadow relative overflow-hidden">
-          <div
-            className="absolute top-0 left-0 right-0 h-1"
-            style={{ backgroundColor: isConsolidated ? '#1B4F72' : currentBrandColor }}
-          />
-          <CardContent className="p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#5D6D7E]">
-                Valor Total em Pipeline
-              </span>
-              <div className="p-2 rounded-lg bg-emerald-50 text-emerald-700">
-                <DollarSign className="w-4 h-4" />
-              </div>
+          }
+          valor={ganhosNoAno}
+        />
+        <KpiCard
+          titulo="Conversão"
+          info="Conversão: ganhos ÷ criados do ano corrente, em porcentagem."
+          barraCor={corPrincipal}
+          icone={
+            <div className="p-2 rounded-lg bg-purple-50 text-purple-700">
+              <Percent className="w-4 h-4" />
             </div>
-            <div className="mt-3">
-              <div className="text-2xl sm:text-3xl font-bold text-[#1C2833] truncate">
-                {formatCurrencyBRL(valorTotalPipeline)}
-              </div>
-              <p className="text-[11px] text-[#5D6D7E] mt-1">Montante total estimado</p>
+          }
+          valor={`${taxaConversao}%`}
+        />
+        <KpiCard
+          titulo="Oportunidades"
+          info="Oportunidades: negócios em aberto no pipeline (exclui ganhos e perdidos)."
+          barraCor={corPrincipal}
+          icone={
+            <div className="p-2 rounded-lg bg-sky-50 text-sky-700">
+              <Target className="w-4 h-4" />
             </div>
-          </CardContent>
-        </Card>
-
-        {/* KPI 3 */}
-        <Card className="border-[#D5DBDB] bg-white shadow-xs hover:shadow-md transition-shadow relative overflow-hidden">
-          <div
-            className="absolute top-0 left-0 right-0 h-1"
-            style={{ backgroundColor: tarefasVencidas.length > 0 ? '#E74C3C' : '#27AE60' }}
-          />
-          <CardContent className="p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#5D6D7E]">
-                Tarefas Vencidas
-              </span>
-              <div
-                className={`p-2 rounded-lg ${
-                  tarefasVencidas.length > 0
-                    ? 'bg-red-50 text-red-600'
-                    : 'bg-emerald-50 text-emerald-600'
-                }`}
-              >
-                <AlertTriangle className="w-4 h-4" />
-              </div>
+          }
+          valor={emAberto.length}
+        />
+        <KpiCard
+          titulo="Valor potencial"
+          info="Valor potencial: soma dos valores estimados dos negócios em aberto."
+          barraCor={corPrincipal}
+          icone={
+            <div className="p-2 rounded-lg bg-emerald-50 text-emerald-700">
+              <DollarSign className="w-4 h-4" />
             </div>
-            <div className="mt-3">
-              <div className="text-3xl font-bold text-[#1C2833]">{tarefasVencidas.length}</div>
-              <p className="text-[11px] text-[#5D6D7E] mt-1">
-                Compromissos pendentes com prazo expirado
-              </p>
+          }
+          valor={formatCurrencyBRL(valorPotencial)}
+        />
+        <KpiCard
+          titulo="Tarefas vencidas"
+          info="Tarefas vencidas: compromissos pendentes com prazo expirado (vencimento anterior a hoje)."
+          barraCor={tarefasVencidas.length > 0 ? '#E74C3C' : '#27AE60'}
+          icone={
+            <div
+              className={`p-2 rounded-lg ${
+                tarefasVencidas.length > 0
+                  ? 'bg-red-50 text-red-600'
+                  : 'bg-emerald-50 text-emerald-600'
+              }`}
+            >
+              <AlertTriangle className="w-4 h-4" />
             </div>
-          </CardContent>
-        </Card>
-
-        {/* KPI 4 */}
-        <Card className="border-[#D5DBDB] bg-white shadow-xs hover:shadow-md transition-shadow relative overflow-hidden">
-          <div
-            className="absolute top-0 left-0 right-0 h-1"
-            style={{ backgroundColor: isConsolidated ? '#1B4F72' : currentBrandColor }}
-          />
-          <CardContent className="p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#5D6D7E]">
-                Taxa de Conversão
-              </span>
-              <div className="p-2 rounded-lg bg-purple-50 text-purple-700">
-                <Percent className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-3">
-              <div className="text-3xl font-bold text-[#1C2833]">{taxaConversao}%</div>
-              <p className="text-[11px] text-[#5D6D7E] mt-1">Avanço em fechamento de vendas</p>
-            </div>
-          </CardContent>
-        </Card>
+          }
+          valor={tarefasVencidas.length}
+        />
       </div>
 
-      {/* GRÁFICOS PRINCIPAIS (Valor por Etapa + Donut de Oportunidades) */}
+      {/* GRÁFICOS PRINCIPAIS (Valor por Etapa + Distribuição por Etapa) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Gráfico 1: Valor por Etapa */}
         <Card className="lg:col-span-2 border-[#D5DBDB] bg-white shadow-xs">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-bold uppercase tracking-wider text-[#1C2833]">
-              Valor por Etapa do Funil (BRL)
-            </CardTitle>
+            <div className="flex items-center gap-1.5">
+              <CardTitle className="text-sm font-bold uppercase tracking-wider text-[#1C2833]">
+                Valor por Etapa do Funil (BRL)
+              </CardTitle>
+              <InfoHint
+                titulo="Valor por Etapa do Funil (BRL)"
+                texto="Soma do valor estimado dos negócios em aberto, agrupada por etapa do funil."
+              />
+            </div>
             <CardDescription className="text-xs text-[#5D6D7E]">
               Distribuição financeira das oportunidades conforme a evolução comercial
             </CardDescription>
@@ -356,15 +378,15 @@ export default function Index() {
             {barChartData.length === 0 ? (
               <div className="h-64 flex flex-col items-center justify-center text-[#5D6D7E] text-xs">
                 <Briefcase className="w-8 h-8 mb-2 stroke-1 text-slate-400" />
-                <p>Nenhuma oportunidade cadastrada para esta marca ainda.</p>
+                <p>Nenhuma oportunidade em aberto para esta marca ainda.</p>
                 <Button
                   onClick={() => navigate('/negocios')}
                   variant="outline"
                   size="sm"
-                  className="text-xs border-[#E3E7EB] rounded-xl hover:bg-slate-50"
+                  className="mt-2 text-xs border-[#E3E7EB] rounded-xl hover:bg-slate-50"
                 >
                   Ver no Funil
-                </Button>{' '}
+                </Button>
               </div>
             ) : (
               <div className="h-64 w-full">
@@ -393,11 +415,7 @@ export default function Index() {
                         fontSize: '12px',
                       }}
                     />
-                    <Bar
-                      dataKey="valor"
-                      fill={isConsolidated ? '#1B4F72' : currentBrandColor}
-                      radius={[4, 4, 0, 0]}
-                    />
+                    <Bar dataKey="valor" fill={corPrincipal} radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -405,12 +423,18 @@ export default function Index() {
           </CardContent>
         </Card>
 
-        {/* Gráfico 2: Donut Distribuição de Oportunidades */}
+        {/* Gráfico 2: Distribuição por Etapa */}
         <Card className="border-[#D5DBDB] bg-white shadow-xs">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-bold uppercase tracking-wider text-[#1C2833]">
-              Distribuição por Etapa
-            </CardTitle>
+            <div className="flex items-center gap-1.5">
+              <CardTitle className="text-sm font-bold uppercase tracking-wider text-[#1C2833]">
+                Distribuição por Etapa
+              </CardTitle>
+              <InfoHint
+                titulo="Distribuição por Etapa"
+                texto="Contagem de negócios em aberto por etapa do funil."
+              />
+            </div>
             <CardDescription className="text-xs text-[#5D6D7E]">
               Volume de negócios por fase
             </CardDescription>
@@ -461,15 +485,21 @@ export default function Index() {
         </Card>
       </div>
 
-      {/* SEÇÃO INFERIOR: OPORTUNIDADES RECENTES + PRÓXIMAS TAREFAS + LEADS */}
+      {/* SEÇÃO INFERIOR: OPORTUNIDADES RECENTES + PRÓXIMAS TAREFAS */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Tabela das 5 oportunidades mais recentes (2 colunas) */}
         <Card className="lg:col-span-2 border-[#D5DBDB] bg-white shadow-xs">
           <CardHeader className="flex flex-row items-center justify-between pb-3">
             <div>
-              <CardTitle className="text-sm font-bold uppercase tracking-wider text-[#1C2833]">
-                Oportunidades Recentes
-              </CardTitle>
+              <div className="flex items-center gap-1.5">
+                <CardTitle className="text-sm font-bold uppercase tracking-wider text-[#1C2833]">
+                  Oportunidades Recentes
+                </CardTitle>
+                <InfoHint
+                  titulo="Oportunidades Recentes"
+                  texto="Os 5 negócios com movimentação mais recente (ordenados pela data de atualização)."
+                />
+              </div>
               <CardDescription className="text-xs text-[#5D6D7E]">
                 Últimas movimentações comerciais registradas
               </CardDescription>
@@ -502,7 +532,7 @@ export default function Index() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#D5DBDB]/60">
-                    {oportunidades.slice(0, 5).map((op) => {
+                    {oportunidadesRecentes.map((op) => {
                       const b2b = op.expand?.organizacao_id || op.expand?.cliente_b2b_id
                       const b2c = op.expand?.pessoa_id || op.expand?.cliente_b2c_id
                       const clienteNome =
@@ -576,11 +606,17 @@ export default function Index() {
         <Card className="border-[#D5DBDB] bg-white shadow-xs">
           <CardHeader className="flex flex-row items-center justify-between pb-3">
             <div>
-              <CardTitle className="text-sm font-bold uppercase tracking-wider text-[#1C2833]">
-                Próximas Tarefas
-              </CardTitle>
+              <div className="flex items-center gap-1.5">
+                <CardTitle className="text-sm font-bold uppercase tracking-wider text-[#1C2833]">
+                  Próximas Tarefas
+                </CardTitle>
+                <InfoHint
+                  titulo="Próximas Tarefas"
+                  texto="Tarefas pendentes com vencimento hoje ou no futuro, da mais próxima para a mais distante."
+                />
+              </div>
               <CardDescription className="text-xs text-[#5D6D7E]">
-                Compromissos pendentes na agenda
+                Compromissos programados na agenda
               </CardDescription>
             </div>
             {!isRepresentante && (
@@ -602,100 +638,36 @@ export default function Index() {
                 <p>Nenhuma tarefa pendente para esta marca!</p>
               </div>
             ) : (
-              proximasTarefas.map((at) => {
-                const diffDays = at.data_vencimento
-                  ? getDiffDaysFromToday(at.data_vencimento)
-                  : null
-                const isOverdue = diffDays !== null && diffDays < 0
-                return (
-                  <div
-                    key={at.id}
-                    className="p-2.5 rounded-lg border border-[#D5DBDB]/70 hover:border-[#D5DBDB] bg-slate-50/50 flex items-start space-x-3 text-xs"
+              proximasTarefas.map((at) => (
+                <div
+                  key={at.id}
+                  className="p-2.5 rounded-lg border border-[#D5DBDB]/70 hover:border-[#D5DBDB] bg-slate-50/50 flex items-start space-x-3 text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleConcluirTarefa(at)}
+                    aria-label={`Marcar "${at.descricao || at.tipo}" como concluída`}
+                    className="mt-0.5 w-4 h-4 rounded border border-[#5D6D7E] hover:border-emerald-600 hover:bg-emerald-50 flex items-center justify-center shrink-0"
                   >
-                    <button
-                      type="button"
-                      onClick={() => toggleConcluirTarefa(at)}
-                      className="mt-0.5 w-4 h-4 rounded border border-[#5D6D7E] hover:border-emerald-600 hover:bg-emerald-50 flex items-center justify-center shrink-0"
-                    >
-                      {at.concluida && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />}
-                    </button>
-                    <div className="flex-1 min-w-0">
-                      <p className="font-semibold text-[#1C2833] truncate">{at.descricao}</p>
-                      <div className="flex items-center space-x-2 mt-1 text-[11px] text-[#5D6D7E]">
-                        <span className="font-medium text-[#1B4F72]">{at.tipo}</span>
-                        <span>•</span>
-                        <span
-                          className={`flex items-center ${
-                            isOverdue ? 'text-red-600 font-bold' : 'text-[#5D6D7E]'
-                          }`}
-                        >
-                          <Clock className="w-3 h-3 mr-1 inline" />
-                          {formatDateBR(at.data_vencimento)}
-                        </span>
-                      </div>
+                    {at.concluida && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />}
+                  </button>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-[#1C2833] truncate">{at.descricao}</p>
+                    <div className="flex items-center space-x-2 mt-1 text-[11px] text-[#5D6D7E]">
+                      <span className="font-medium text-[#1B4F72]">{at.tipo}</span>
+                      <span>•</span>
+                      <span className="flex items-center">
+                        <Clock className="w-3 h-3 mr-1 inline" />
+                        {formatDateBR(at.data_vencimento)}
+                      </span>
                     </div>
                   </div>
-                )
-              })
+                </div>
+              ))
             )}
           </CardContent>
         </Card>
       </div>
-
-      {/* GRÁFICO DE LEADS DOS ÚLTIMOS 30 DIAS POR ORIGEM */}
-      <Card className="border-[#D5DBDB] bg-white shadow-xs">
-        <CardHeader className="pb-2">
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-sm font-bold uppercase tracking-wider text-[#1C2833]">
-                Captação de Leads por Origem
-              </CardTitle>
-              <CardDescription className="text-xs text-[#5D6D7E]">
-                Canais de entrada e geração de interesse no ecossistema NTC
-              </CardDescription>
-            </div>
-            <Button
-              onClick={() => navigate('/contatos?sub=leads')}
-              variant="outline"
-              size="sm"
-              className="text-xs border-[#D5DBDB]"
-            >
-              Gerenciar Leads
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent className="pt-2">
-          {leadsBarData.length === 0 ? (
-            <div className="h-44 flex flex-col items-center justify-center text-[#5D6D7E] text-xs">
-              <Target className="w-6 h-6 mb-1 text-slate-400" />
-              <p>Nenhum lead capturado para a marca ativa.</p>
-            </div>
-          ) : (
-            <div className="h-48 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={leadsBarData} layout="vertical" margin={{ left: 30, right: 20 }}>
-                  <XAxis type="number" tick={{ fontSize: 11, fill: '#5D6D7E' }} />
-                  <YAxis
-                    dataKey="origem"
-                    type="category"
-                    tick={{ fontSize: 11, fill: '#1C2833' }}
-                    width={110}
-                  />
-                  <Tooltip
-                    formatter={(val: number) => [`${val} lead(s)`, 'Volume']}
-                    contentStyle={{
-                      borderRadius: '8px',
-                      border: '1px solid #D5DBDB',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Bar dataKey="quantidade" fill="#2E86C1" radius={[0, 4, 4, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </CardContent>
-      </Card>
     </div>
   )
 }
