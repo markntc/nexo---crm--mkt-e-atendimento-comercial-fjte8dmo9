@@ -17,7 +17,8 @@ routerAdd(
     const isGlobalAdmin =
       authUser.getString('perfil_global') === 'Administrador' ||
       authUser.getString('email') === 'skip.adm@ntc.ind.br' ||
-      (authUser.getString('name') || '').toLowerCase().includes('administrador')
+      ((authUser.getString('name') || '').toLowerCase().includes('administrador') &&
+        authUser.getString('perfil_global') === 'Administrador')
 
     if (!isGlobalAdmin) {
       return e.json(403, { error: 'Apenas administradores podem convidar usuários.' })
