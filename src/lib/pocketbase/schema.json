@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T19:58:02.698Z",
+  "generatedAt": "2026-12-09T11:21:07.037Z",
   "collections": [
     {
       "name": "users",
@@ -221,7 +221,7 @@
       "name": "organizacoes",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != ''",
+        "list": "@request.auth.id != '' && (@request.auth.perfil_global = 'Administrador' || @request.auth.email = 'skip.adm@ntc.ind.br' || (marca_captura_id != '' && @request.auth.permissoes.marcas_permitidas ~ marca_captura_id))",
         "view": "@request.auth.id != ''",
         "create": "@request.auth.id != ''",
         "update": "@request.auth.id != ''",
@@ -344,7 +344,7 @@
       "name": "pessoas",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != ''",
+        "list": "@request.auth.id != '' && (@request.auth.perfil_global = 'Administrador' || @request.auth.email = 'skip.adm@ntc.ind.br' || (marca_captura_id != '' && @request.auth.permissoes.marcas_permitidas ~ marca_captura_id))",
         "view": "@request.auth.id != ''",
         "create": "@request.auth.id != ''",
         "update": "@request.auth.id != ''",
@@ -966,7 +966,7 @@
       "name": "duplicidades",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != ''",
+        "list": "@request.auth.id != '' && (@request.auth.perfil_global = 'Administrador' || @request.auth.email = 'skip.adm@ntc.ind.br' || (cliente_b2b_id_1.marca_captura_id != '' && @request.auth.permissoes.marcas_permitidas ~ cliente_b2b_id_1.marca_captura_id) || (cliente_b2c_id_1.marca_captura_id != '' && @request.auth.permissoes.marcas_permitidas ~ cliente_b2c_id_1.marca_captura_id) || (cliente_b2b_id_2.marca_captura_id != '' && @request.auth.permissoes.marcas_permitidas ~ cliente_b2b_id_2.marca_captura_id) || (cliente_b2c_id_2.marca_captura_id != '' && @request.auth.permissoes.marcas_permitidas ~ cliente_b2c_id_2.marca_captura_id))",
         "view": "@request.auth.id != ''",
         "create": "@request.auth.id != ''",
         "update": "@request.auth.id != ''",

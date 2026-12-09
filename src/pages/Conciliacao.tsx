@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react'
 import pb from '@/lib/pocketbase/client'
 import { useAuth } from '@/contexts/AuthContext'
+import { useBrand } from '@/contexts/BrandContext'
 import { Navigate } from 'react-router-dom'
 import type { Duplicidade, Organizacao, Pessoa } from '@/types'
 import { formatDateBR } from '@/lib/formatters'
@@ -32,6 +33,7 @@ import { cn } from '@/lib/utils'
 
 export default function Conciliacao() {
   const { podeAcessarConciliacao, isDiretoria, isRepresentante } = useAuth()
+  const { activeBrand, isConsolidated } = useBrand()
   const [duplicidades, setDuplicidades] = useState<Duplicidade[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [selectedCase, setSelectedCase] = useState<Duplicidade | null>(null)
@@ -43,9 +45,19 @@ export default function Conciliacao() {
   const fetchQueue = async () => {
     setIsLoading(true)
     try {
+      // Escopo de marca: quando há marca ativa (não "Consolidado"), lista só duplicidades
+      // cujos registros pertencem a essa marca (marca_captura_id dos clientes envolvidos).
+      const brandFilter =
+        !isConsolidated && activeBrand
+          ? pb.filter(
+              'cliente_b2b_id_1.marca_captura_id = {:marca} || cliente_b2c_id_1.marca_captura_id = {:marca} || cliente_b2b_id_2.marca_captura_id = {:marca} || cliente_b2c_id_2.marca_captura_id = {:marca}',
+              { marca: activeBrand.id },
+            )
+          : undefined
       const res = await pb.collection('duplicidades').getFullList<Duplicidade>({
         expand: 'cliente_b2b_id_1,cliente_b2b_id_2,cliente_b2c_id_1,cliente_b2c_id_2',
         sort: '-created',
+        filter: brandFilter,
       })
       setDuplicidades(res)
       if (res.length > 0 && !selectedCase) {
@@ -60,7 +72,7 @@ export default function Conciliacao() {
 
   useEffect(() => {
     fetchQueue()
-  }, [])
+  }, [activeBrand?.id, isConsolidated])
 
   const handleUpdateStatus = async (item: Duplicidade, newStatus: Duplicidade['status']) => {
     try {
