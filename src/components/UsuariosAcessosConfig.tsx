@@ -643,7 +643,7 @@ export function UsuariosAcessosConfig({ isAdmin }: UsuariosAcessosConfigProps) {
                   <strong>Regra de Acesso:</strong> O perfil Representante possui escopo de
                   visibilidade <strong>FIXO em "Próprios"</strong> (vê apenas negócios e contatos
                   que ele mesmo cadastrou nas marcas autorizadas). Não acessa Consolidado,
-                  Conciliação, Importação, Preferências nem Painéis &amp; Relatórios.
+                  Conciliação, Importação, Preferências nem Relatórios.
                 </p>
               )}
             </div>
@@ -822,7 +822,7 @@ export function UsuariosAcessosConfig({ isAdmin }: UsuariosAcessosConfigProps) {
                 <p className="text-[11px] text-amber-700 bg-amber-50 p-2 rounded-lg border border-amber-200 mt-1">
                   <strong>Regra de Acesso:</strong> Representante possui escopo de visibilidade{' '}
                   <strong>FIXO em "Próprios"</strong>. Não acessa Consolidado, Conciliação,
-                  Importação, Preferências nem Painéis &amp; Relatórios.
+                  Importação, Preferências nem Relatórios.
                 </p>
               )}
             </div>

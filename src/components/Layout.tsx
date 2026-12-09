@@ -122,7 +122,7 @@ export default function Layout() {
       visible: podeAcessarImportacao,
     },
     {
-      label: 'Painéis & Relatórios',
+      label: 'Relatórios',
       path: '/relatorios',
       icon: BarChart3,
       visible: podeAcessarRelatorios,
@@ -643,7 +643,7 @@ export default function Layout() {
                     className="text-xs cursor-pointer rounded-lg"
                   >
                     <BarChart3 className="w-4 h-4 mr-2 text-slate-500" />
-                    Painéis & Relatórios
+                    Relatórios
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuSeparator />

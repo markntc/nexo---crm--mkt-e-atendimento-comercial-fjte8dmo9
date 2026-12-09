@@ -1,5 +1,5 @@
 // src/pages/Relatorios.tsx
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import { Navigate } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
 import { useBrand } from '@/contexts/BrandContext'
@@ -41,6 +41,15 @@ import {
 } from 'lucide-react'
 import { ESTADOS_NOMES, normalizarUf, toTitleCase, type UF } from '@/lib/geoUtils'
 import { isWonStage } from '@/lib/relationshipStatus'
+import { PeriodoSelector } from '@/components/PeriodoSelector'
+import {
+  PERIODO_PADRAO,
+  dentroDoIntervalo,
+  periodoCustomPadrao,
+  resolverIntervalo,
+  type PeriodoCustom,
+  type PeriodoKey,
+} from '@/lib/periodoRelatorio'
 
 export default function Relatorios() {
   const {
@@ -72,10 +81,12 @@ export default function Relatorios() {
     }
   }, [podeVerConsolidado, activeTab])
 
-  const [oportunidades, setOportunidades] = useState<Oportunidade[]>([])
-  const [atividades, setAtividades] = useState<Atividade[]>([])
-  const [leads, setLeads] = useState<Lead[]>([])
+  const [oportunidadesBrutas, setOportunidadesBrutas] = useState<Oportunidade[]>([])
+  const [atividadesBrutas, setAtividadesBrutas] = useState<Atividade[]>([])
+  const [leadsBrutos, setLeadsBrutos] = useState<Lead[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [periodo, setPeriodo] = useState<PeriodoKey>(PERIODO_PADRAO)
+  const [periodoCustom, setPeriodoCustom] = useState<PeriodoCustom>(() => periodoCustomPadrao())
 
   const fetchData = async () => {
     setIsLoading(true)
@@ -130,9 +141,9 @@ export default function Relatorios() {
         }),
       ])
 
-      setOportunidades(oppRes)
-      setAtividades(ativRes)
-      setLeads(leadRes)
+      setOportunidadesBrutas(oppRes)
+      setAtividadesBrutas(ativRes)
+      setLeadsBrutos(leadRes)
     } catch (err) {
       console.error('Erro ao buscar relatórios:', err)
     } finally {
@@ -144,6 +155,46 @@ export default function Relatorios() {
     fetchData()
   }, [activeTab, activeBrand, user?.id, escopoVisibilidade])
 
+  // Filtro de período (sobre os dados já carregados, respeitando marca e escopo):
+  // negócios e leads pela data de criação; ganhos pela data_ganho (fallback: updated/created);
+  // tarefas entram quando o negócio ao qual pertencem está no período.
+  const intervaloPeriodo = useMemo(
+    () => resolverIntervalo(periodo, periodoCustom),
+    [periodo, periodoCustom],
+  )
+
+  const oportunidades = useMemo(
+    () => oportunidadesBrutas.filter((o) => dentroDoIntervalo(o.created, intervaloPeriodo)),
+    [oportunidadesBrutas, intervaloPeriodo],
+  )
+
+  const atividades = useMemo(() => {
+    const idsNoPeriodo = new Set(oportunidades.map((o) => o.id))
+    return atividadesBrutas.filter((a) => idsNoPeriodo.has(a.oportunidade_id))
+  }, [atividadesBrutas, oportunidades])
+
+  const leads = useMemo(
+    () => leadsBrutos.filter((l) => dentroDoIntervalo(l.created, intervaloPeriodo)),
+    [leadsBrutos, intervaloPeriodo],
+  )
+
+  const isGanhoOpp = (o: Oportunidade) =>
+    typeof o.is_won === 'boolean'
+      ? o.is_won
+      : isWonStage(o.etapa_atual, undefined, { is_won: o.is_won, is_lost: o.is_lost })
+
+  // Ganhos do período: data de ganho (data_ganho, com fallback para updated/created)
+  const oportunidadesGanhas = useMemo(
+    () =>
+      oportunidadesBrutas.filter(
+        (o) =>
+          isGanhoOpp(o) &&
+          dentroDoIntervalo(o.data_ganho || o.updated || o.created, intervaloPeriodo),
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [oportunidadesBrutas, intervaloPeriodo],
+  )
+
   // Cálculos de KPIs
   const totalOportunidades = oportunidades.length
   const valorPipeline = oportunidades.reduce((sum, o) => sum + (o.valor_estimado || 0), 0)
@@ -152,14 +203,11 @@ export default function Relatorios() {
     (a) => !a.concluida && new Date(a.data_vencimento).getTime() < now.getTime(),
   ).length
 
-  const oportunidadesGanhas = oportunidades.filter((o) =>
-    typeof o.is_won === 'boolean'
-      ? o.is_won
-      : isWonStage(o.etapa_atual, undefined, { is_won: o.is_won, is_lost: o.is_lost }),
-  )
+  // Taxa: negócios criados no período que estão ganhos
+  const oportunidadesGanhasCriadas = oportunidades.filter(isGanhoOpp)
   const taxaConversao =
     totalOportunidades > 0
-      ? ((oportunidadesGanhas.length / totalOportunidades) * 100).toFixed(1)
+      ? ((oportunidadesGanhasCriadas.length / totalOportunidades) * 100).toFixed(1)
       : '0.0'
 
   // Mix de Receita: Cliente Novo x Recompra
@@ -204,7 +252,7 @@ export default function Relatorios() {
     if (!clientId) return
     const nome = b2b?.razao_social || b2c?.nome_completo || 'Cliente'
     const tipo = b2b || o.cliente_b2b_id || o.organizacao_id ? 'B2B' : 'B2C'
-    const dealDate = new Date(o.created)
+    const dealDate = new Date(o.data_ganho || o.updated || o.created)
 
     const existing = clientWonMap.get(clientId)
     if (!existing) {
@@ -464,7 +512,7 @@ export default function Relatorios() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-[#D5DBDB]/60">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#1C2833]">
-            Painéis & Relatórios de Inteligência Comercial
+            Relatórios de Inteligência Comercial
           </h1>
           <p className="text-xs sm:text-sm text-[#5D6D7E] mt-1">
             Indicadores de conversão de funil, saúde da carteira e volumetria por marca
@@ -516,6 +564,13 @@ export default function Relatorios() {
           </Badge>
         </div>
       )}
+
+      <PeriodoSelector
+        value={periodo}
+        onChange={setPeriodo}
+        custom={periodoCustom}
+        onCustomChange={setPeriodoCustom}
+      />
 
       {isLoading ? (
         <div className="py-20 flex flex-col items-center justify-center text-xs text-[#5D6D7E]">
