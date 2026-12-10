@@ -196,6 +196,8 @@ export default function Index() {
             })
           : Promise.resolve([] as Duplicidade[]),
       ])
+      setOportunidades(oppRes)
+      setAtividades(ativRes)
       setDuplicidadesPendentes(dupRes.length)
     } catch (err) {
       console.error('Erro ao carregar dados do dashboard:', err)
