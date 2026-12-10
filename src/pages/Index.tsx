@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
 import { useBrand } from '@/contexts/BrandContext'
 import { useAuth } from '@/contexts/AuthContext'
-import type { Oportunidade, Atividade } from '@/types'
+import type { Oportunidade, Atividade, Duplicidade } from '@/types'
 import {
   formatCurrencyBRL,
   formatDateBR,
@@ -21,13 +21,13 @@ import {
   DollarSign,
   AlertTriangle,
   Percent,
-  Plus,
   ArrowRight,
   CheckCircle2,
   Clock,
   Briefcase,
   Target,
-  FileSpreadsheet,
+  GitCompare,
+  FileText,
 } from 'lucide-react'
 import {
   BarChart,
@@ -72,11 +72,15 @@ interface KpiCardProps {
   icone: React.ReactNode
   valor: React.ReactNode
   barraCor: string
+  /** Texto de apoio exibido abaixo do valor. */
+  apoio?: string
+  /** Quando definido, o card inteiro vira clicável e navega para o destino. */
+  onClick?: () => void
 }
 
-function KpiCard({ titulo, info, icone, valor, barraCor }: KpiCardProps) {
-  return (
-    <Card className="border-[#D5DBDB] bg-white shadow-xs hover:shadow-md transition-shadow relative overflow-hidden">
+function KpiCard({ titulo, info, icone, valor, barraCor, apoio, onClick }: KpiCardProps) {
+  const conteudo = (
+    <>
       <div className="absolute top-0 left-0 right-0 h-1" style={{ backgroundColor: barraCor }} />
       <CardContent className="p-5">
         <div className="flex items-center justify-between">
@@ -90,8 +94,28 @@ function KpiCard({ titulo, info, icone, valor, barraCor }: KpiCardProps) {
         </div>
         <div className="mt-3">
           <div className="text-2xl sm:text-3xl font-bold text-[#1C2833] truncate">{valor}</div>
+          {apoio && <p className="text-[11px] text-[#5D6D7E] mt-1">{apoio}</p>}
         </div>
       </CardContent>
+    </>
+  )
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={`${titulo} — abrir página relacionada`}
+        className="text-left w-full rounded-xl border border-[#D5DBDB] bg-white shadow-xs hover:shadow-md transition-shadow relative overflow-hidden focus-visible:outline-2 focus-visible:outline-[#017848]"
+      >
+        {conteudo}
+      </button>
+    )
+  }
+
+  return (
+    <Card className="border-[#D5DBDB] bg-white shadow-xs hover:shadow-md transition-shadow relative overflow-hidden">
+      {conteudo}
     </Card>
   )
 }
@@ -107,10 +131,12 @@ export default function Index() {
     isVendedor,
     isRepresentante,
     escopoVisibilidade,
+    podeAcessarConciliacao,
   } = useAuth()
 
   const [oportunidades, setOportunidades] = useState<Oportunidade[]>([])
   const [atividades, setAtividades] = useState<Atividade[]>([])
+  const [duplicidadesPendentes, setDuplicidadesPendentes] = useState(0)
   const [isLoading, setIsLoading] = useState(true)
 
   const fetchData = async () => {
@@ -118,6 +144,7 @@ export default function Index() {
     try {
       const oppFilters: string[] = []
       const ativFilters: string[] = []
+      const dupFilters: string[] = []
 
       // 1. Filtro por marca ativa:
       // Para Supervisor e Vendedor: OBRIGATORIAMENTE a marca ativa
@@ -125,6 +152,10 @@ export default function Index() {
       if (activeBrand) {
         oppFilters.push(`marca_id = "${activeBrand.id}"`)
         ativFilters.push(`marca_id = "${activeBrand.id}"`)
+        // Conciliação: mesmo recorte de marca da página Conciliação (marca_captura_id dos envolvidos)
+        dupFilters.push(
+          `cliente_b2b_id_1.marca_captura_id = "${activeBrand.id}" || cliente_b2c_id_1.marca_captura_id = "${activeBrand.id}" || cliente_b2b_id_2.marca_captura_id = "${activeBrand.id}" || cliente_b2c_id_2.marca_captura_id = "${activeBrand.id}"`,
+        )
       }
 
       // 2. Filtro por escopo de visibilidade:
@@ -143,8 +174,9 @@ export default function Index() {
 
       const oppFilter = oppFilters.join(' && ')
       const ativFilter = ativFilters.join(' && ')
+      const dupFilter = dupFilters.join(' && ')
 
-      const [oppRes, ativRes] = await Promise.all([
+      const [oppRes, ativRes, dupRes] = await Promise.all([
         pb.collection('oportunidades').getFullList<Oportunidade>({
           filter: oppFilter || undefined,
           expand: 'marca_id,cliente_b2b_id,cliente_b2c_id,vendedor_id',
@@ -155,10 +187,16 @@ export default function Index() {
           expand: 'marca_id,oportunidade_id,responsavel_id',
           sort: 'data_vencimento',
         }),
+        // Conciliação só consulta para quem tem acesso à página (mesma regra do menu)
+        podeAcessarConciliacao
+          ? pb.collection('duplicidades').getFullList<Duplicidade>({
+              filter: [dupFilter, `status = "Aberta" || status = "Em Revisão"`]
+                .filter(Boolean)
+                .join(' && '),
+            })
+          : Promise.resolve([] as Duplicidade[]),
       ])
-
-      setOportunidades(oppRes)
-      setAtividades(ativRes)
+      setDuplicidadesPendentes(dupRes.length)
     } catch (err) {
       console.error('Erro ao carregar dados do dashboard:', err)
     } finally {
@@ -193,6 +231,19 @@ export default function Index() {
     const diff = getDiffDaysFromToday(a.data_vencimento)
     return diff !== null && diff < 0
   })
+
+  // Ciclo médio: dias entre criação e data_ganho, apenas negócios ganhos no ano corrente COM data_ganho
+  const ciclosDias = oportunidades
+    .filter((o) => ehGanho(o) && o.data_ganho && noAnoCorrente(o.data_ganho))
+    .map((o) => {
+      const criacao = new Date(o.created).getTime()
+      const ganho = new Date(o.data_ganho as string).getTime()
+      return Math.max(0, Math.round((ganho - criacao) / 86400000))
+    })
+  const cicloMedio =
+    ciclosDias.length > 0
+      ? `${Math.round(ciclosDias.reduce((s, d) => s + d, 0) / ciclosDias.length)} dias`
+      : '—'
 
   // Gráfico: Valor por Etapa (somente em aberto)
   const etapaMap: Record<string, number> = {}
@@ -258,33 +309,24 @@ export default function Index() {
         </div>
 
         <div className="flex items-center space-x-2.5">
-          {!isRepresentante && (
-            <Button
-              onClick={() => navigate('/importacao')}
-              variant="outline"
-              size="sm"
-              className="text-xs h-9 border-[#D5DBDB] hover:bg-slate-100"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5 text-[#5D6D7E]" />
-              Importar
-            </Button>
-          )}
           <Button
-            onClick={() => navigate('/negocios?action=new')}
+            onClick={() => navigate('/relatorios')}
+            variant="outline"
             size="sm"
-            className="text-xs h-9 font-bold text-white shadow-sm rounded-xl bg-[#017848] hover:bg-[#01653c]"
+            className="text-xs h-9 border-[#D5DBDB] hover:bg-slate-100"
           >
-            <Plus className="w-4 h-4 mr-1.5" />
-            Novo Negócio
+            <FileText className="w-3.5 h-3.5 mr-1.5 text-[#5D6D7E]" />
+            Relatórios
           </Button>
         </div>
       </div>
 
-      {/* LINHA DE KPIS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      {/* LINHA DE KPIS — 4 cards na 1ª linha (Ciclo Médio entra como 4º) + 3 na 2ª */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
           titulo="Negócios gerados"
           info="Negócios gerados: negócios criados no ano corrente (pela data de criação)."
+          apoio="Este ano"
           barraCor={corPrincipal}
           icone={
             <div className="p-2 rounded-lg bg-blue-50 text-[#1B4F72]">
@@ -296,6 +338,7 @@ export default function Index() {
         <KpiCard
           titulo="Ganhos"
           info="Ganhos: negócios com status ganho no ano corrente, pela data de ganho (se vazia, usa a data de atualização ou de criação)."
+          apoio="Este ano"
           barraCor={corPrincipal}
           icone={
             <div className="p-2 rounded-lg bg-emerald-50 text-emerald-700">
@@ -307,6 +350,7 @@ export default function Index() {
         <KpiCard
           titulo="Conversão"
           info="Conversão: ganhos ÷ criados do ano corrente, em porcentagem."
+          apoio="Este ano"
           barraCor={corPrincipal}
           icone={
             <div className="p-2 rounded-lg bg-purple-50 text-purple-700">
@@ -316,8 +360,20 @@ export default function Index() {
           valor={`${taxaConversao}%`}
         />
         <KpiCard
+          titulo="Ciclo médio"
+          info="Ciclo médio: média de dias entre a criação do negócio e a data de ganho, considerando apenas negócios ganhos este ano (sem data de ganho, entra fora do cálculo)."
+          barraCor={corPrincipal}
+          icone={
+            <div className="p-2 rounded-lg bg-amber-50 text-amber-700">
+              <Clock className="w-4 h-4" />
+            </div>
+          }
+          valor={cicloMedio}
+        />
+        <KpiCard
           titulo="Oportunidades"
           info="Oportunidades: negócios em aberto no pipeline (exclui ganhos e perdidos)."
+          apoio="Em aberto"
           barraCor={corPrincipal}
           icone={
             <div className="p-2 rounded-lg bg-sky-50 text-sky-700">
@@ -329,6 +385,7 @@ export default function Index() {
         <KpiCard
           titulo="Valor potencial"
           info="Valor potencial: soma dos valores estimados dos negócios em aberto."
+          apoio="Em aberto"
           barraCor={corPrincipal}
           icone={
             <div className="p-2 rounded-lg bg-emerald-50 text-emerald-700">
@@ -340,6 +397,7 @@ export default function Index() {
         <KpiCard
           titulo="Tarefas vencidas"
           info="Tarefas vencidas: compromissos pendentes com prazo expirado (vencimento anterior a hoje)."
+          onClick={() => navigate('/tarefas')}
           barraCor={tarefasVencidas.length > 0 ? '#E74C3C' : '#27AE60'}
           icone={
             <div
@@ -353,6 +411,24 @@ export default function Index() {
             </div>
           }
           valor={tarefasVencidas.length}
+        />
+        <KpiCard
+          titulo="Conciliação"
+          info="Conciliação: casos de duplicidade de contatos pendentes (abertos ou em revisão) no escopo do usuário e da marca ativa. Clique para abrir a fila de conciliação."
+          onClick={() => navigate('/conciliacao')}
+          barraCor={duplicidadesPendentes > 0 ? '#E67E22' : '#27AE60'}
+          icone={
+            <div
+              className={`p-2 rounded-lg ${
+                duplicidadesPendentes > 0
+                  ? 'bg-orange-50 text-orange-600'
+                  : 'bg-emerald-50 text-emerald-600'
+              }`}
+            >
+              <GitCompare className="w-4 h-4" />
+            </div>
+          }
+          valor={duplicidadesPendentes > 0 ? duplicidadesPendentes : 'Em dia'}
         />
       </div>
 

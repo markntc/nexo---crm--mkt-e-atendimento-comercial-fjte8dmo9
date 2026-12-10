@@ -17,7 +17,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import {
-  LayoutDashboard,
+  Gauge,
   Funnel,
   Users2,
   Target,
@@ -88,7 +88,7 @@ export default function Layout() {
   // - Importação: oculta para Diretoria e Representante
   // - Painéis & Relatórios: oculta para Representante
   const allNavItems = [
-    { label: 'Visão Geral', path: '/', icon: LayoutDashboard, visible: true },
+    { label: 'Visão Geral', path: '/', icon: Gauge, visible: true },
     {
       label: 'Negócios',
       path: '/negocios',
