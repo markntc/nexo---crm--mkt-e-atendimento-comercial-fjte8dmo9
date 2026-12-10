@@ -584,7 +584,7 @@ export default function Relatorios() {
             <Card className="border-[#D5DBDB] bg-white shadow-xs p-4">
               <span className="text-[10px] uppercase font-bold text-[#5D6D7E]">Oportunidades</span>
               <p className="text-2xl font-bold text-[#1C2833] mt-1">{totalOportunidades}</p>
-              <p className="text-[11px] text-[#5D6D7E]">Total em andamento</p>
+              <p className="text-[11px] text-[#5D6D7E]">Total gerado</p>
             </Card>
 
             <Card className="border-[#D5DBDB] bg-white shadow-xs p-4">
