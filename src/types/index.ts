@@ -198,6 +198,10 @@ export interface Lead {
   cliente_b2c_id?: string
   convertido_para_id?: string
   criado_por_id?: string
+  /** Preenchido pelo webhook do site NTC Agro (Gravity Forms). */
+  observacoes?: string
+  /** "gravity_forms:{entry_id}" — rastreabilidade com o Gravity Forms. */
+  id_origem_externa?: string
   created: string
   updated: string
   expand?: {

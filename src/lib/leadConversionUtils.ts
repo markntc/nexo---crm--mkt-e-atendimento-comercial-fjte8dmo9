@@ -92,6 +92,19 @@ export function gerarTituloLeadDeal(lead: Lead, marcaSlugOuNome?: string): strin
     (lead.expand?.marca_id?.nome && /pierplas/i.test(lead.expand.marca_id.nome)) ||
     (lead.origem === 'Formulário Web' && lead.marca_id === 'miglxzi2xmf3pmi')
 
+  // NTC Agro: lead vindo do webhook do site ( Gravity Forms ) preserva o título original
+  // "Site NTC Agro #NNNN – Nome" — a conversão NÃO gera contador próprio no Nexo.
+  const isNtcAgro =
+    (marcaSlugOuNome && /ntc\s*agro/i.test(marcaSlugOuNome)) ||
+    (lead.expand?.marca_id?.nome && /ntc\s*agro/i.test(lead.expand.marca_id.nome)) ||
+    /^site ntc agro/i.test(lead.dados_contato || '')
+
+  if (isNtcAgro && /site ntc agro/i.test(lead.dados_contato || '')) {
+    const m = (lead.dados_contato || '').match(/site ntc agro\s*(?:#(\S+))?/i)
+    const num = m && m[1] ? m[1] : ''
+    return num ? `Site NTC Agro #${num} – ${nomeContato}` : `Site NTC Agro – ${nomeContato}`
+  }
+
   const isFormWeb =
     lead.origem === 'Formulário Web' ||
     lead.origem === 'Landing Page' ||
@@ -136,6 +149,10 @@ export function prepararInitialValuesDeLead(
   let obsFinal = ''
   if (localInst.observacaoInstalacao) {
     obsFinal = localInst.observacaoInstalacao
+  }
+  // Lead do site NTC Agro (webhook): leva as observações do lead para o negócio
+  if (!obsFinal && lead.observacoes) {
+    obsFinal = lead.observacoes
   }
 
   // Vínculos existentes
