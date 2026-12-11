@@ -1,90 +1,64 @@
-# Webhook Site NTC Agro (Gravity Forms → Nexo CRM)
+# Webhook do site NTC Agro (WordPress + Gravity Forms)
 
-Documentação para configuração do add-on **Webhooks** do Gravity Forms no WordPress.
+Rota pública (sem autenticação): **POST `/backend/v1/webhooks/site-ntc-agro`**
 
-## URL do webhook
+Arquivo: `pocketbase/hooks/webhook_site_ntc_agro.js` — registrado por `routerAdd` no boot do PocketBase (sem migration associada; a antiga 0047 foi removida no rollback e a rota volta com o deploy do hook).
 
-```
-POST https://analise-de-arquitetura-de-projeto-5c7c1.shrd03.internal.goskip.dev/backend/v1/webhooks/site-ntc-agro
-```
+Zapier é o remetente: Gravity Forms → Zapier → este webhook. Nada muda no WordPress.
 
-- Método: **POST**
-- Autenticação: **nenhuma** (endpoint público, sem sessão)
-- Formato do corpo: **JSON** (no add-on Webhooks: _Request URL_ acima + _Request Method_ `POST`, _Request Format_ `JSON`)
-- Resposta de sucesso: **201** com `{ ok, titulo, marca, funil_id, etapa, entry_id, cidade, estado, origem }`
-- Erros: `400 nome_obrigatorio`, `500 marca_nao_encontrada`, `500 funil_nao_encontrado`, `500 erro_gravacao`
+## O que o webhook cria
 
-O que o endpoint faz: cria um **lead** na marca **NTC Agro**, status `Novo`, país `Brasil`,
-com `dados_contato` no formato `Nome | e-mail | telefone`. O lead fica pronto para
-conversão lead → pessoa → negócio no funil da marca (o funil/etapa é aplicado no fluxo
-de conversão existente do CRM). **Não gera contador próprio no Nexo** — o número do
-título é o `entry_id` do próprio Gravity Forms.
+Ao receber o POST, o webhook cria **DOIS registros** na marca NTC Agro, numa única transação (ambos ou nada):
 
-## Mapeamento de campos (Gravity Forms → Nexo)
+1. **LEAD** — pré-qualificação, status `Novo`, origem `Formulário Web` (ou canal mapeado), com `id_origem_externa = "gravity_forms:{entry_id}"`.
+2. **NEGÓCIO** (oportunidade) — no funil **"Vendas - Pisos e vigas para suínos"** (funil id `66019ny50iah726`), na **primeira etapa do funil ("Aguardando atendimento", ordem 0)**, com:
+   - mesmo título do lead: `Site NTC Agro #875 – Nome` (entry_id do Gravity Forms);
+   - vínculo `lead_origem_id` apontando para o lead criado — a conversão lead → negócio fica rastreada no CRM (mesmo mecanismo do fluxo manual);
+   - `cidade`/`estado`/`pais` de faturamento e `cidade_entrega`/`estado_entrega`/`pais_entrega` herdadas do POST (mesma separação de cidade+estado do lead);
+   - `origem` igual ao canal mapeado do lead; `status` = `aberto`; `is_won`/`is_lost` = `0`;
+   - observações idênticas às do lead.
 
-Configure cada campo no add-on Webhooks enviando a **chave JSON** indicada abaixo.
-Os nomes de chave são sugestões — o que importa é enviar exatamente essas chaves no JSON.
+Se o funil `66019ny50iah726` não existir ou não pertencer à marca NTC Agro, o webhook cai no comportamento antigo (primeiro funil da marca) e registra o fato no log — e a etapa continua sendo a de menor `ordem`.
 
-| Campo no formulário (Gravity Forms) | Chave JSON a enviar             | Campo no Nexo                                                                                          | Observação                                                                                                                                                                    |
-| ----------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Nome (campo 1)                      | `nome`                          | Título do lead + `dados_contato`                                                                       | Obrigatório. Sem ele o POST retorna 400                                                                                                                                       |
-| Número da solicitação (Entry ID)    | `entry_id`                      | Título do lead (`Site NTC Agro #{entry_id} – Nome`) + `id_origem_externa` (`gravity_forms:{entry_id}`) | Obrigatório para o formato do título. Sem `entry_id`: título vira `Site NTC Agro – Nome` (fallback visível) e o fato é registrado no log do backend e nas observações do lead |
-| E-mail                              | `email`                         | `dados_contato` (parte 2)                                                                              | —                                                                                                                                                                             |
-| Telefone / WhatsApp                 | `telefone`                      | `dados_contato` (parte 3)                                                                              | —                                                                                                                                                                             |
-| Como chegou até nós                 | `como_chegou_ate_nos`           | `origem` do lead                                                                                       | Mapeamento das 13 opções abaixo                                                                                                                                               |
-| Consentimento LGPD (checkbox)       | `consentimento_lgpd`            | Observações do lead (`Consentimento LGPD: aceito/não marcado`)                                         | Obrigatório no site                                                                                                                                                           |
-| Cidade + Estado (juntos)            | `cidade_estado`                 | `cidade` + `estado` do lead                                                                            | Aceita `Cidade - UF`, `Cidade/UF`, `Cidade, UF`, `Cidade UF` ou `Cidade - Estado por extenso`. Herda na conversão lead → pessoa → negócio                                     |
-| Como gostaria de ser atendido       | `como_gostaria_de_ser_atendido` | Observações do lead                                                                                    | E-mail / Telefone / WhatsApp                                                                                                                                                  |
-| Data preferida                      | `data_preferida`                | Observações do lead (`Melhor data/horário: ... às ...`)                                                | —                                                                                                                                                                             |
-| Horário preferido                   | `horario_preferido`             | Observações do lead                                                                                    | —                                                                                                                                                                             |
-| Mensagem                            | `mensagem`                      | Observações do lead (`Mensagem: ...`)                                                                  | —                                                                                                                                                                             |
-| Anexo (indicador)                   | `anexo`                         | Observações do lead (`Anexo: anexo disponível no Gravity Forms`)                                       | O arquivo NÃO viaja no webhook — envie apenas um indicador (ex.: nome do arquivo). Sem anexo, nada é marcado                                                                  |
-| Honeypot Phone                      | —                               | ignorado                                                                                               | Campo anti-spam do Gravity, nunca enviar dados reais aqui                                                                                                                     |
-| Honeypot Comments                   | —                               | ignorado                                                                                               | Campo anti-spam do Gravity, nunca enviar dados reais aqui                                                                                                                     |
+## Comportamento do POST
 
-### Mapeamento "Como chegou até nós" (13 opções)
+- **Nome (obrigatório):** chaves `nome`, `nome_completo`, `Nome`, `name`, `Name`, `your-name`. Sem nome → **400** `{error: "nome_obrigatorio"}` e nada é criado.
+- **entry_id:** chaves `entry_id`, `entry-id`, `entryId`, `id`. Vai no título de lead e negócio (`Site NTC Agro #{entry_id} – Nome`) e em `id_origem_externa` do lead. Sem entry_id, o webhook loga o aviso e usa o fallback visível `Site NTC Agro – Nome`; a observação ganha o aviso interno "POST sem entry_id do Gravity Forms".
+- **Como chegou até nós:** chaves `como_chegou_ate_nos`, `como_chegou`, `Como chegou até nós`. Mapeamento normalizado das 13 opções do formulário:
 
-O campo `origem` do lead é um select com valores fixos no CRM; a opção exata do
-formulário é preservada nas observações do lead (`Como chegou até nós: ...`).
+  | Opção no site            | Campo `origem` (lead e negócio) |
+  | ------------------------ | ------------------------------- |
+  | Anúncio no Google        | Formulário Web                  |
+  | Email/Newsletter         | Formulário Web                  |
+  | Facebook                 | Formulário Web                  |
+  | Feiras e eventos         | Feira                           |
+  | Indicação                | Indicação                       |
+  | Revendedor/Representante | Outro                           |
+  | Já sou cliente           | Outro                           |
+  | Jornal                   | Outro                           |
+  | Outros sites             | Formulário Web                  |
+  | Revista                  | Outro                           |
+  | Viu produto em cliente   | Outro                           |
+  | YouTube                  | Formulário Web                  |
+  | Instagram                | Formulário Web                  |
 
-| Opção no formulário      | Valor no Nexo (`origem`) |
-| ------------------------ | ------------------------ |
-| Anúncio Google           | Formulário Web           |
-| E-mail/Newsletter        | Formulário Web           |
-| Facebook                 | Formulário Web           |
-| Feiras e Eventos         | Feira                    |
-| Indicação                | Indicação                |
-| Revendedor/Representante | Outro                    |
-| Já sou Cliente           | Outro                    |
-| Jornal                   | Outro                    |
-| Outros Sites             | Formulário Web           |
-| Revista                  | Outro                    |
-| Viu produto em cliente   | Outro                    |
-| Youtube                  | Formulário Web           |
-| Instagram                | Formulário Web           |
+  A opção exata escolhida no site fica nas observações (`Como chegou até nós: ...`). Opção não mapeada → `Outro`.
 
-Opção fora dessa lista → `Outro` (texto original preservado nas observações).
+- **Consentimento LGPD:** chaves `consentimento_lgpd`, `consentimento`, `lgpd`, `aceite_lgpd`, `Consentimento LGPD`. Valores aceitos: `1/true/sim/yes/on/aceito/concordo` (case-insensitive). Registrado nas observações de lead e negócio.
+- **Cidade + Estado (juntos, um único campo):** chaves `cidade_estado`, `cidade-estado`, `cidade`, `Cidade - Estado`. O webhook separa cidade e UF e grava em `cidade`/`estado` do lead e do negócio (herdam na conversão lead → pessoa → negócio, regra já existente no CRM). Formatos aceitos:
+  - com separador: `Cidade - UF`, `Cidade/UF`, `Cidade, UF`, `Cidade UF` (ex.: `Trajano de Moraes - RJ`);
+  - **colado:** `CidadeUF` (ex.: `Trajano de MoraesRJ` → cidade `Trajano de Moraes`, UF `RJ`);
+  - estado por extenso: `Cidade - Rio de Janeiro` etc.;
+  - sem UF reconhecível: o texto inteiro fica em `cidade`.
+- **Como gostaria de ser atendido** (`como_gostaria_de_ser_atendido`, `preferencia_atendimento`), **data/horário preferidos** (`data_preferida`, `horario_preferido`) e **mensagem** (`mensagem`, `message`) → observações de lead e negócio.
+- **Anexo:** o arquivo NÃO viaja no webhook. Se o POST indicar anexo (`anexo`, `arquivo`, `file_upload`, `tem_anexo`...), as observações de lead e negócio recebem "Anexo: anexo disponível no Gravity Forms". O arquivo continua sendo baixado do Gravity Forms pela equipe.
+- **Honeypot** (`honeypot_phone`, `honeypot_comments`) é apenas ignorado (log de aviso; Gravity Forms já filtra spam antes).
+- **Newsletter do site** está fora do escopo deste webhook (entra no módulo Marketing, Fase 2).
+- O **e-mail de notificação** que o Gravity Forms já envia à vendedora Roberta continua em paralelo (não é o webhook).
 
-## Exemplo de payload JSON
+## Resposta
 
-```json
-{
-  "entry_id": "875",
-  "nome": "Marcos Oliveira de Abreu",
-  "email": "marcos@exemplo.com.br",
-  "telefone": "(66) 99999-0000",
-  "como_chegou_ate_nos": "Anúncio Google",
-  "consentimento_lgpd": "1",
-  "cidade_estado": "Sorriso - MT",
-  "como_gostaria_de_ser_atendido": "WhatsApp",
-  "data_preferida": "2026-12-15",
-  "horario_preferido": "14:00",
-  "mensagem": "Preciso de orçamento para pulverizador.",
-  "anexo": "orcamento_atual.pdf"
-}
-```
-
-Resposta 201:
+### 201 (sucesso)
 
 ```json
 {
@@ -92,16 +66,30 @@ Resposta 201:
   "titulo": "Site NTC Agro #875 – Marcos Oliveira de Abreu",
   "marca": "NTC Agro",
   "funil_id": "66019ny50iah726",
-  "etapa": "Primeiro contato",
+  "etapa": "Aguardando atendimento",
   "entry_id": "875",
-  "cidade": "Sorriso",
-  "estado": "MT",
-  "origem": "Formulário Web"
+  "lead_id": "<id do lead criado>",
+  "negocio_id": "<id do negócio criado>",
+  "cidade": "Trajano de Moraes",
+  "estado": "RJ",
+  "origem": "Formulário Web",
+  "dados_contato": "Nome | email | telefone",
+  "observacoes": "..."
 }
 ```
 
-## Fora do escopo (decidido)
+### Erros
 
-- **Newsletter do site**: módulo de Marketing (Fase 2), não passa por este webhook.
-- **E-mail de notificação**: o e-mail que o Gravity Forms já envia para a vendedora
-  Roberta continua existindo em paralelo — este webhook não interfere nele.
+| Código                     | Quando                                      |
+| -------------------------- | ------------------------------------------- |
+| 400 `nome_obrigatorio`     | POST sem nome — nada é criado               |
+| 500 `marca_nao_encontrada` | Marca "NTC Agro" não encontrada/ativa       |
+| 500 `funil_nao_encontrado` | Marca existe mas nenhum funil ativo         |
+| 500 `erro_gravacao`        | Falha no INSERT — nada é criado (transação) |
+
+## Notas de implementação
+
+- **Toda a lógica vive dentro do callback da rota** — o pool de VMs do PocketBase não enxerga declarações de nível superior do arquivo.
+- **INSERTS em SQL cru** (`app.db().newQuery`), dentro de `runInTransaction`: o Record API do PocketBase zera o autodate `created` e grava `NULL` em relations vazias (causa de "NOT NULL constraint failed" na 0029). No SQL cru, relation vazia é string `''` e `created` recebe a data explícita — mesma convenção dos backfills do projeto.
+- O evento `negocio_criado` é gravado em `historico_eventos` (best effort, SQL cru, `autor_id=''`, `created` explícito) — mesmo padrão da rota `criar-completo`.
+- Os ids do lead e do negócio criados são recuperados por filtro (entry_id / titulo + marca, desempate por `created` mais recente) na mesma transação.
